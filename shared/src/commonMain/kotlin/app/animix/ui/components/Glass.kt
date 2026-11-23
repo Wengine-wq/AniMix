@@ -201,6 +201,7 @@ fun AmbientBackdrop(imageUrl: String?, modifier: Modifier = Modifier, height: Dp
                     Modifier.fillMaxSize().blur(90.dp).alpha(if (colors.isDark) 0.32f * intensity else 0.4f * intensity),
                     shape = RectangleShape,
                     placeholder = false,
+                    decodeSize = 200,
                     // On a light page the dark parts of a picture turned into a grey smear at the top of the
                     // screen. The light themes take only its colour: every tone is lifted into the upper half
                     // and saturated, so a night banner gives a pale tint, not a shadow.

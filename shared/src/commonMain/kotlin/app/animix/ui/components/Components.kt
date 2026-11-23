@@ -137,7 +137,7 @@ val LocalPageBar = androidx.compose.runtime.staticCompositionLocalOf<PageBarStat
  * page it lies on; battery saving makes it solid.
  */
 @Composable
-fun CollapsedPageBar(title: String, onBack: () -> Unit, shown: () -> Float, topInset: Dp, modifier: Modifier = Modifier,
+fun CollapsedPageBar(title: String, onBack: (() -> Unit)?, shown: () -> Float, topInset: Dp, modifier: Modifier = Modifier,
     source: dev.chrisbanes.haze.HazeState? = null) {
     val colors = AniMixTheme.colors
     val visible by androidx.compose.runtime.remember { androidx.compose.runtime.derivedStateOf { shown() > 0.01f } }
@@ -145,9 +145,12 @@ fun CollapsedPageBar(title: String, onBack: () -> Unit, shown: () -> Float, topI
     // Frosted over the page's own layer: rows passing under it blur instead of reading through the title.
     Column(modifier.fillMaxWidth().graphicsLayer { alpha = shown().coerceIn(0f, 1f) }.frosted(source).liquidSheen(0.6f)) {
         Spacer(Modifier.height(topInset))
-        Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconCircle(AniMixIcons.Back, onBack, size = 40.dp, contentDescription = "Назад")
-            Spacer(Modifier.width(12.dp))
+        // A tab's own page has no way back: its name then starts at the page's 20 dp edge.
+        Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = if (onBack != null) 12.dp else 20.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (onBack != null) {
+                IconCircle(AniMixIcons.Back, onBack, size = 40.dp, contentDescription = "Назад")
+                Spacer(Modifier.width(12.dp))
+            }
             Txt(title, AniMixTheme.type.subheading, maxLines = 1, modifier = Modifier.weight(1f))
         }
         Box(Modifier.fillMaxWidth().height(1.dp).background(colors.outline))
@@ -165,6 +168,11 @@ fun RemoteImage(
     colorFilter: androidx.compose.ui.graphics.ColorFilter? = null,
     /** A picture kept on this device, shown instead of [url] when present. */
     local: okio.Path? = null,
+    /**
+     * Decode the picture at most this many pixels on a side. For pictures that are only ever shown
+     * heavily blurred: a small bitmap looks the same under the blur and costs far less (CineMix 1.0.9).
+     */
+    decodeSize: Int? = null,
 ) {
     val colors = AniMixTheme.colors
     var state by remember(url, local) { mutableStateOf<AsyncImagePainter.State>(AsyncImagePainter.State.Empty) }
@@ -178,8 +186,12 @@ fun RemoteImage(
             Shimmer(Modifier.fillMaxSize(), RectangleShape)
         }
         if (url != null || local != null) {
+            val context = coil3.compose.LocalPlatformContext.current
+            val model: Any? = if (decodeSize == null) local ?: url else remember(local, url, decodeSize) {
+                coil3.request.ImageRequest.Builder(context).data(local ?: url).size(decodeSize).build()
+            }
             AsyncImage(
-                model = local ?: url,
+                model = model,
                 contentDescription = null,
                 contentScale = contentScale,
                 colorFilter = colorFilter,

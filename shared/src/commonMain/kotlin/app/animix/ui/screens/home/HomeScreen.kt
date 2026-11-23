@@ -60,6 +60,12 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import app.animix.ui.components.PageIndicator
+import app.animix.ui.components.Appear
+import app.animix.ui.components.deliberateHold
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import app.animix.ui.theme.AniMixMotion
 import app.animix.ui.theme.LocalUiPerformance
 import kotlinx.coroutines.launch
@@ -164,40 +170,40 @@ fun HomeScreen(graph: AppGraph, navigator: Navigator, contentPadding: PaddingVal
             QuickFilters(onOpen = { query, title -> navigator.push(Route.Catalog(query, title)) },
                 review = review.year.takeIf { reviewSeen }, onReview = { navigator.push(Route.YearInReview(review.year)) })
         }
-        item(key = "continue") {
+        item(key = "continue") { Appear("continue", 0, ShownShelves) {
             val frames by graph.lastFrames.state.collectAsState()
             ContinueShelf(continueItems, frames, onOpen = { item ->
                 val saved = graph.downloads.state.value.firstOrNull { d -> d.anime.key == item.entry.anime.key &&
                     d.episode.number == item.episode && d.status == app.animix.data.downloads.DownloadStatus.Completed }
                 navigator.push(if (saved != null) Route.Offline(saved.id) else Route.Watch(item.entry.anime, episode = item.episode))
             }) { navigator.push(Route.History) }
-        }
-        if (!reviewSeen) item(key = "year-review") {
+        } }
+        if (!reviewSeen) item(key = "year-review") { Appear("year-review", 1, ShownShelves) {
             YearReviewCard(library, review) { year -> navigator.push(Route.YearInReview(year)) }
-        }
+        } }
         // What one was watching comes first after the chips; then «Итоги года» and AniPulse.
-        item(key = "anipulse") { app.animix.ui.screens.pulse.PulseEntry(graph) { navigator.push(Route.Pulse) } }
-        if (picksOn) item(key = "recommendations") {
+        item(key = "anipulse") { Appear("anipulse", 2, ShownShelves) { app.animix.ui.screens.pulse.PulseEntry(graph) { navigator.push(Route.Pulse) } } }
+        if (picksOn) item(key = "recommendations") { Appear("recommendations", 3, ShownShelves) {
             LoadingShelf("Подобрано для вас", picksState, open, personal::refresh, onMore = { navigator.push(Route.Collections) }, captions = pickReasons)
-        }
-        item(key = "ongoing") {
+        } }
+        item(key = "ongoing") { Appear("ongoing", 4, ShownShelves) {
             // The request error is already shown by the hero; don't repeat it on the same screen.
             if (ongoingState !is Load.Failed) LoadingShelf("Сейчас на экранах",
                 if (ongoingState is Load.Ready) Load.Ready(ongoingState.value.drop(5)) else ongoingState,
                 open, ongoing::refresh) {
                 navigator.push(Route.Catalog(CatalogQuery(status = "ongoing"), "Сейчас на экранах"))
             }
-        }
-        item(key = "popular") {
+        } }
+        item(key = "popular") { Appear("popular", 5, ShownShelves) {
             LoadingShelf("Популярное", popularState, open, popular::refresh) {
                 navigator.push(Route.Catalog(CatalogQuery(kinds = listOf("tv", "movie")), "Популярное"))
             }
-        }
-        item(key = "top") {
+        } }
+        item(key = "top") { Appear("top", 6, ShownShelves) {
             LoadingShelf("Лучшее по рейтингу", topState, open, top::refresh) {
                 navigator.push(Route.Catalog(CatalogQuery(order = CatalogOrder.Ranked), "Лучшее по рейтингу"))
             }
-        }
+        } }
         item(key = "bottom") { Spacer(Modifier.height(24.dp)) }
     }
     }
@@ -312,7 +318,7 @@ private fun HeroCard(anime: Anime, onClick: () -> Unit, modifier: Modifier = Mod
         Box(
             Modifier.fillMaxWidth().height(height).clip(AniMixTheme.shapes.large).clickable(interaction, indication = androidx.compose.foundation.LocalIndication.current, onClick = onClick),
         ) {
-            if (!LocalUiPerformance.current.batterySaver) RemoteImage(anime.posterUrl, Modifier.fillMaxSize().blur(36.dp), shape = AniMixTheme.shapes.large)
+            if (!LocalUiPerformance.current.batterySaver) RemoteImage(anime.posterUrl, Modifier.fillMaxSize().blur(36.dp), shape = AniMixTheme.shapes.large, decodeSize = 240)
             Box(
                 Modifier.fillMaxSize().background(
                     Brush.horizontalGradient(0f to Color(0x99000000), 0.6f to Color(0x4D000000), 1f to Color(0x1A000000)),
@@ -380,13 +386,28 @@ private fun ContinueShelf(items: List<ContinueItem>, frames: Map<String, okio.Pa
         LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             items(items, key = { it.entry.anime.key }) { item ->
                 val interaction = remember { MutableInteractionSource() }
+                // A hold opens the same menu as a held poster, lit as this very card (its last frame).
+                val menu = app.animix.ui.components.LocalPosterMenu.current.takeIf { app.animix.ui.components.LocalPosterActions.current != null }
+                val haptics = app.animix.ui.components.rememberHaptics()
+                var card by remember { androidx.compose.runtime.mutableStateOf<androidx.compose.ui.layout.LayoutCoordinates?>(null) }
+                var held by remember { androidx.compose.runtime.mutableStateOf(false) }
+                val frame = frames[item.entry.anime.key]
+                val openMenu = {
+                    val place = card?.takeIf { it.isAttached }
+                    if (menu != null && place != null) menu.request = app.animix.ui.components.PosterMenuRequest(item.entry.anime,
+                        place.boundsInRoot(), local = frame)
+                }
                 Box(
-                    Modifier.width(264.dp).aspectRatio(16f / 10f).pressScale(interaction).clip(AniMixTheme.shapes.large)
+                    Modifier.width(264.dp).aspectRatio(16f / 10f).pressScale(interaction)
+                        .onGloballyPositioned { card = it }
+                        .then(if (menu != null) Modifier.deliberateHold { haptics.longPress(); held = true; openMenu() } else Modifier)
+                        .clip(AniMixTheme.shapes.large)
                         .clickable(interaction, indication = androidx.compose.foundation.LocalIndication.current,
-                            role = androidx.compose.ui.semantics.Role.Button) { onOpen(item) },
+                            role = androidx.compose.ui.semantics.Role.Button) { if (held) held = false else onOpen(item) }
+                        .semantics { if (menu != null) onLongClick("Действия с тайтлом") { openMenu(); true } },
                 ) {
                     // The moment one stopped at; a title not yet played on this device shows its poster.
-                    RemoteImage(item.entry.anime.posterUrl, Modifier.fillMaxSize(), shape = AniMixTheme.shapes.large, local = frames[item.entry.anime.key])
+                    RemoteImage(item.entry.anime.posterUrl, Modifier.fillMaxSize(), shape = AniMixTheme.shapes.large, local = frame)
                     Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color(0x14000000), 0.45f to Color(0x33000000), 1f to Color(0xD9000000))))
                     Box(Modifier.align(Alignment.TopEnd).padding(10.dp).size(40.dp).accentGlow(CircleShape).clip(CircleShape)
                         .background(colors.accentGradient).highlight(CircleShape), contentAlignment = Alignment.Center) {
@@ -398,8 +419,11 @@ private fun ContinueShelf(items: List<ContinueItem>, frames: Map<String, okio.Pa
                         Spacer(Modifier.height(2.dp))
                         Txt(item.entry.anime.title, AniMixTheme.type.subheading, color = Color.White, maxLines = 2)
                         Spacer(Modifier.height(10.dp))
+                        // Back from the player, the line grows to the new progress instead of jumping.
+                        val progress by app.animix.ui.theme.animateMotionFloatAsState(item.titleProgress.coerceAtLeast(0.03f),
+                            tween(600, easing = FastOutSlowInEasing))
                         Box(Modifier.fillMaxWidth().height(3.dp).clip(AniMixTheme.shapes.pill).background(Color(0x4DFFFFFF))) {
-                            Box(Modifier.fillMaxWidth(item.titleProgress.coerceAtLeast(0.03f)).fillMaxHeight().background(colors.accent))
+                            Box(Modifier.fillMaxWidth(progress).fillMaxHeight().background(colors.accent))
                         }
                     }
                 }
@@ -424,6 +448,9 @@ private fun Shelf(title: String, items: List<Anime>, onOpen: (Anime) -> Unit, ca
         }
     }
 }
+
+/** Home shelves already shown in this run of the app: they cascade in once, not on every return to the tab. */
+private val ShownShelves = mutableSetOf<String>()
 
 /** Matches the real hero at both breakpoints, including the pager's reserved height. */
 @Composable

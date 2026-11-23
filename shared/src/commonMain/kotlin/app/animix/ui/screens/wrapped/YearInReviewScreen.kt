@@ -181,7 +181,7 @@ fun YearInReviewScreen(graph: AppGraph, navigator: Navigator, year: Int) {
             },
     ) {
         if (poster != null && !LocalUiPerformance.current.batterySaver) {
-            RemoteImage(poster, Modifier.fillMaxSize().blur(70.dp).graphicsLayer { alpha = 0.55f }, shape = RectangleShape)
+            RemoteImage(poster, Modifier.fillMaxSize().blur(70.dp).graphicsLayer { alpha = 0.55f }, shape = RectangleShape, decodeSize = 200)
         }
         // The accent glow drifts with the slides, so moving on feels like moving through the year.
         val glowX by animateMotionFloat((index.toFloat() / slides.size.coerceAtLeast(1)).coerceIn(0f, 1f))

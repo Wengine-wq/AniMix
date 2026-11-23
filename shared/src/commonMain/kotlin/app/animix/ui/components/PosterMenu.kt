@@ -81,8 +81,11 @@ fun rememberHaptics(): AniMixHaptics {
     return AniMixHaptics(if (on) { type -> feedback.performHapticFeedback(type) } else null)
 }
 
-/** The poster whose menu is open: the title and where its poster is on screen, in the app's root. */
-class PosterMenuRequest(val anime: Anime, val bounds: Rect)
+/**
+ * The poster whose menu is open: the title and where its poster is on screen, in the app's root. A card
+ * of «Продолжить просмотр» passes its [local] last frame, so the lit card is the one that was held.
+ */
+class PosterMenuRequest(val anime: Anime, val bounds: Rect, val local: okio.Path? = null)
 
 /** One menu for the whole app: a held poster asks for it here, [PosterMenuHost] in the app shell draws it. */
 @Stable
@@ -134,10 +137,10 @@ fun PosterMenuHost(state: PosterMenuState, actions: PosterActions, topInset: Dp,
                 .pointerInput(Unit) { detectTapGestures { dismiss() } })
             // The poster itself, lit over the dimmed page, so the menu visibly belongs to it.
             RemoteImage(current.anime.posterUrl, Modifier.graphicsLayer {
-                val lift = 1f + 0.03f * progress.value
+                val lift = 1f + 0.04f * progress.value
                 scaleX = lift; scaleY = lift
                 alpha = (progress.value * 3f).coerceIn(0f, 1f)
-            }.dropShadow(shape, Shadow(radius = 24.dp, color = Color.Black.copy(alpha = 0.3f), offset = DpOffset(0.dp, 10.dp))), shape = shape)
+            }.dropShadow(shape, Shadow(radius = 24.dp, color = Color.Black.copy(alpha = 0.3f), offset = DpOffset(0.dp, 10.dp))), shape = shape, local = current.local)
             Column(
                 Modifier.width(236.dp)
                     .dropShadow(shape, Shadow(radius = 28.dp, color = Color.Black.copy(alpha = if (colors.isDark) 0.4f else 0.14f), offset = DpOffset(0.dp, 12.dp)))

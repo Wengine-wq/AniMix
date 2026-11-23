@@ -449,13 +449,23 @@ private fun BottomBar(navigator: Navigator, modifier: Modifier = Modifier) {
                     val selected = navigator.tab == tab
                     val interaction = remember { MutableInteractionSource() }
                     val tint by animateColorAsState(if (selected) colors.accent else colors.textSecondary, tween(AniMixMotion.Standard))
+                    // The newly chosen icon gives a small spring bounce as the drop arrives (CineMix 1.0.8).
+                    val bounce = remember { androidx.compose.animation.core.Animatable(1f) }
+                    val motion = LocalUiPerformance.current.animations
+                    var settled by remember { androidx.compose.runtime.mutableStateOf(false) }
+                    LaunchedEffect(selected) {
+                        // Not on the first frame: only a change of tab bounces, not opening the app.
+                        if (selected && motion && settled) { bounce.snapTo(0.88f); bounce.animateTo(1f, androidx.compose.animation.core.spring(dampingRatio = 0.55f, stiffness = 600f)) }
+                        settled = true
+                    }
                     Row(
                         Modifier.selectable(selected, interaction, indication = null, role = Role.Tab) { if (!selected) haptics.tick(); navigator.select(tab) }
                             .focusOutline(interaction, shape),
                         horizontalArrangement = Arrangement.Center,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(tab.icon, tab.label, Modifier.pressScale(interaction, pressed = 0.86f).size(22.dp), tint = tint)
+                        Icon(tab.icon, tab.label, Modifier.pressScale(interaction, pressed = 0.86f)
+                            .graphicsLayer { scaleX = bounce.value; scaleY = bounce.value }.size(22.dp), tint = tint)
                         // The name unrolls with the slot: its width and opacity follow how chosen the tab is, so the
                         // icon glides aside instead of jumping, and nothing ever overflows a narrow slot.
                         Txt(tab.label, AniMixTheme.type.label, color = colors.accentText, maxLines = 1,

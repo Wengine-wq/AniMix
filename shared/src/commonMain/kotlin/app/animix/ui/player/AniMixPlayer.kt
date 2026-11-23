@@ -203,6 +203,8 @@ fun AniMixPlayer(
     var controlsVisible by remember { mutableStateOf(true) }
     var activity by remember { mutableIntStateOf(0) }
     var seekFeedback by remember { mutableStateOf<Int?>(null) }
+    // Counts seeks, so each tap of a run starts the wave on its side again.
+    var seekPulse by remember { mutableIntStateOf(0) }
     var lastVolume by remember { mutableFloatStateOf(1f) }
     var fill by remember { mutableStateOf(settings.fillScreen) }
     // «Плеер+» adds glass, glow and the small window; the simplified player is plain and light. Speed,
@@ -344,6 +346,7 @@ fun AniMixPlayer(
         val max = state.durationMs.takeIf { it > 0 } ?: Long.MAX_VALUE
         seekTo((player.state.value.positionMs + seconds * 1000L).coerceIn(0, max))
         seekFeedback = (seekFeedback?.takeIf { (it > 0) == (seconds > 0) } ?: 0) + seconds
+        seekPulse++
     }
     fun togglePlay() {
         if (!allowedNow) { playbackRequest(); show(); return }
@@ -537,6 +540,8 @@ fun AniMixPlayer(
             seekFeedback?.let { shownSeek = it; seekUnderButton = overlayVisible }
             val compactPlayer = maxWidth < 480.dp
             val seekSide = if (shownSeek < 0) -1 else 1
+            // Without controls on screen, a double tap answers where it landed: a soft wave from that edge.
+            if (!pip && !seekUnderButton) SeekWave(seekPulse, seekSide, visible = seekFeedback != null, Modifier.fillMaxSize())
             AnimatedVisibility(
                 visible = seekFeedback != null && !pip,
                 enter = fadeIn(tween(120)),
@@ -685,7 +690,9 @@ private fun PlayerOverlay(
     onPictureInPicture: (() -> Unit)? = null,
 ) {
     val playingNow = state.playRequested || state.playing
-    AnimatedVisibility(visible, enter = fadeIn(tween(180)), exit = fadeOut(tween(260)), modifier = Modifier.fillMaxSize()) {
+    // The controls come up out of the picture with a touch of scale, and settle back into it (CineMix 1.0.9).
+    AnimatedVisibility(visible, enter = fadeIn(tween(180)) + androidx.compose.animation.scaleIn(tween(220), initialScale = 0.97f),
+        exit = fadeOut(tween(260)) + androidx.compose.animation.scaleOut(tween(260), targetScale = 0.98f), modifier = Modifier.fillMaxSize()) {
         BoxWithConstraints(Modifier.fillMaxSize().background(Color(0x26000000))) {
             val compact = maxWidth < 480.dp
             val bottomRow = playerHasBottomRow(fullscreen, maxHeight.value)
@@ -1279,4 +1286,35 @@ internal fun startQuality(qualities: List<String>, preferred: String?, cap: Int?
     return qualities.filter { lines(it) != null && lines(it)!! <= cap }.maxByOrNull { lines(it)!! }
         ?: qualities.filter { lines(it) != null }.minByOrNull { lines(it)!! }
         ?: qualities.first()
+}
+
+
+/**
+ * The answer to a double tap while the controls are hidden: on that side of the picture a soft wave
+ * spreads from the edge and fades, under the sum that [SeekBubble] writes. Each tap of a run ([pulse])
+ * starts it again. Quiet light only: no colour, no frame. Taken from CineMix 1.0.9.
+ */
+@Composable
+private fun SeekWave(pulse: Int, side: Int, visible: Boolean, modifier: Modifier = Modifier) {
+    if (!LocalUiPerformance.current.animations) return
+    val wave = remember { androidx.compose.animation.core.Animatable(1f) }
+    LaunchedEffect(pulse) {
+        if (pulse == 0) return@LaunchedEffect
+        wave.snapTo(0f)
+        wave.animateTo(1f, tween(650, easing = androidx.compose.animation.core.FastOutSlowInEasing))
+    }
+    val shade by androidx.compose.animation.core.animateFloatAsState(if (visible) 1f else 0f, tween(if (visible) 120 else 260), label = "seek shade")
+    if (shade <= 0f && wave.value >= 1f) return
+    val right = side > 0
+    Box(modifier) {
+        Box(Modifier.fillMaxHeight().fillMaxWidth(0.38f).align(if (right) Alignment.CenterEnd else Alignment.CenterStart)
+            .clip(androidx.compose.foundation.shape.RoundedCornerShape(
+                topStartPercent = if (right) 50 else 0, bottomStartPercent = if (right) 50 else 0,
+                topEndPercent = if (right) 0 else 50, bottomEndPercent = if (right) 0 else 50))
+            .drawBehind {
+                val origin = androidx.compose.ui.geometry.Offset(if (right) size.width else 0f, size.height / 2)
+                drawRect(Color.White.copy(alpha = 0.06f * shade))
+                drawCircle(Color.White.copy(alpha = 0.16f * (1f - wave.value)), radius = size.maxDimension * (0.2f + wave.value), center = origin)
+            })
+    }
 }

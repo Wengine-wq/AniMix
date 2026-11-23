@@ -1,5 +1,7 @@
 package app.animix.ui.screens.catalog
 
+import app.animix.ui.components.pageHazeSource
+
 import app.animix.core.AppLog
 
 import androidx.compose.foundation.layout.heightIn
@@ -166,11 +168,13 @@ fun CatalogScreen(
     }
 
     val direction = LocalLayoutDirection.current
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val pageHaze = app.animix.ui.components.rememberPageHaze()
     GlassPullToRefresh(paging.refreshing, onRefresh = { scope.launch { paging.reload() } }, topInset = contentPadding.calculateTopPadding()) {
     LazyVerticalGrid(
         state = grid,
         columns = GridCells.Adaptive(140.dp),
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize().pageHazeSource(pageHaze),
         contentPadding = PaddingValues(
             start = contentPadding.calculateStartPadding(direction) + 20.dp,
             end = contentPadding.calculateEndPadding(direction) + 20.dp,
@@ -326,6 +330,14 @@ fun CatalogScreen(
             }
         }
     }
+    // As on the anime page: once the large title has scrolled away, the same name follows the reader in
+    // a compact frosted bar at the top (CineMix 1.0.9).
+    val barShown = {
+        if (grid.firstVisibleItemIndex > 0) 1f
+        else with(density) { (grid.firstVisibleItemScrollOffset - 40.dp.toPx()) / 40.dp.toPx() }.coerceIn(0f, 1f)
+    }
+    app.animix.ui.components.CollapsedPageBar(if (searchMode) "Поиск" else title, if (showBack) { { navigator.back() } } else null, barShown,
+        topInset = contentPadding.calculateTopPadding(), source = pageHaze)
     }
 }
 
