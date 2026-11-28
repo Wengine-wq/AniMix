@@ -61,6 +61,7 @@ import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import app.animix.ui.components.PageIndicator
 import app.animix.ui.components.Appear
+import app.animix.ui.components.AniMixDialog
 import app.animix.ui.components.deliberateHold
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.onLongClick
@@ -499,10 +500,7 @@ fun UpdateDialog(graph: AppGraph) {
     LaunchedEffect(Unit) { graph.updates.check() }
     val update = state.available ?: return
     if (later == update.version && !state.downloading && state.message == null) return
-    androidx.compose.ui.window.Dialog(onDismissRequest = { if (!state.downloading) later = update.version }) {
-        Column(Modifier.widthIn(max = 420.dp).clip(AniMixTheme.shapes.large).background(AniMixTheme.colors.surfaceRaised)
-            .rim(AniMixTheme.shapes.large, accent = false)
-            .verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(20.dp)) {
+    AniMixDialog({ if (!state.downloading) later = update.version }) {
             UpdateDetails(graph, hero = true)
             Spacer(Modifier.height(20.dp))
             PrimaryButton(if (state.downloading) "Скачиваем · ${(state.progress * 100).toInt()} %" else "Обновить сейчас",
@@ -516,7 +514,6 @@ fun UpdateDialog(graph: AppGraph) {
                 Txt("Напомнить при следующем запуске", AniMixTheme.type.label,
                     color = if (state.downloading) AniMixTheme.colors.textMuted else AniMixTheme.colors.textSecondary)
             }
-        }
     }
 }
 

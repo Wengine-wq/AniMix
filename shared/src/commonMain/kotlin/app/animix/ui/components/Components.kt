@@ -38,6 +38,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.graphics.Brush
@@ -557,21 +560,29 @@ fun Modifier.rim(shape: Shape, accent: Boolean): Modifier {
     val (bright, faint) = if (accent) colors.accent.copy(alpha = 0.6f) to colors.accent.copy(alpha = 0.22f)
         else colors.rimHighlight.copy(alpha = (colors.rimHighlight.alpha * if (colors.isDark) 2.6f else 1f).coerceAtMost(1f)) to
             colors.rimHighlight.copy(alpha = colors.rimHighlight.alpha * if (colors.isDark) 1.1f else 0.7f)
-    return border(1.dp, SpecularEdge(bright, faint), shape)
+    // The specular edge follows LocalGlassLight: read while drawing, so a moving light only repaints.
+    val light = LocalGlassLight.current
+    return drawWithCache {
+        val stroke = 1.dp.toPx()
+        val outline = shape.createOutline(androidx.compose.ui.geometry.Size(size.width - stroke, size.height - stroke), layoutDirection, this)
+        onDrawWithContent {
+            drawContent()
+            val direction = light.value
+            // The lit end lies where the light enters the shape, the faint one where it leaves.
+            val reach = kotlin.math.abs(direction.x) * size.width / 2 + kotlin.math.abs(direction.y) * size.height / 2
+            val center = androidx.compose.ui.geometry.Offset(size.width / 2, size.height / 2)
+            val brush = Brush.linearGradient(
+                0f to bright, 0.22f to bright.copy(alpha = bright.alpha * 0.35f), 0.42f to Color.Transparent,
+                0.7f to Color.Transparent, 1f to faint,
+                start = center + direction * reach, end = center - direction * reach,
+            )
+            translate(stroke / 2, stroke / 2) {
+                drawOutline(outline, brush, style = androidx.compose.ui.graphics.drawscope.Stroke(stroke))
+            }
+        }
+    }
 }
 
-/** A diagonal light across a shape's bounds: [bright] at the top left, nothing in the middle, [faint] at the lower right. */
-private class SpecularEdge(private val bright: Color, private val faint: Color) : androidx.compose.ui.graphics.ShaderBrush() {
-    override fun createShader(size: androidx.compose.ui.geometry.Size): androidx.compose.ui.graphics.Shader =
-        androidx.compose.ui.graphics.LinearGradientShader(
-            from = androidx.compose.ui.geometry.Offset.Zero,
-            to = androidx.compose.ui.geometry.Offset(size.width, size.height),
-            colors = listOf(bright, bright.copy(alpha = bright.alpha * 0.35f), Color.Transparent, Color.Transparent, faint),
-            colorStops = listOf(0f, 0.22f, 0.42f, 0.7f, 1f),
-        )
-    override fun equals(other: Any?) = other is SpecularEdge && other.bright == bright && other.faint == faint
-    override fun hashCode() = bright.hashCode() * 31 + faint.hashCode()
-}
 
 /**
  * Depth for surfaces on a light theme: a wide, faint shadow of the text colour under the shape, so

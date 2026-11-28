@@ -19,7 +19,7 @@ import kotlin.random.Random
 
 data class AccountSyncState(val syncing: Boolean = false, val pending: Boolean = true, val lastSuccessAt: Long? = null, val error: String? = null)
 
-@Serializable private data class SyncJournal(
+@Serializable internal data class SyncJournal(
     val base: SyncPayload? = null,
     val ownedUsage: SyncUsage = SyncUsage(),
     val sampledUsage: SyncUsage = SyncUsage(),
@@ -28,7 +28,7 @@ data class AccountSyncState(val syncing: Boolean = false, val pending: Boolean =
     /** The server revision [base] was read at; an unchanged revision is answered without the payload. */
     val revision: Long = 0,
 )
-@Serializable private data class PendingApply(val before: LibraryData, val after: LibraryData, val preferences: JsonObject, val receipt: String)
+@Serializable internal data class PendingApply(val before: LibraryData, val after: LibraryData, val preferences: JsonObject, val receipt: String)
 @Serializable private data class CachedAccount(val library: LibraryData, val achievements: app.animix.data.achievements.AchievementState,
     val preferences: JsonObject = JsonObject(emptyMap()))
 

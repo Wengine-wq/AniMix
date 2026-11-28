@@ -27,7 +27,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val graph = (application as AniMixApplication).graph
         app.animix.data.playback.PictureInPicture.attach(this)
-        pendingLink = intent?.dataString?.let { link -> link.takeUnless { graph.account.handlesCallback(it) } }
+        pendingLink = intent?.dataString?.let { link -> link.takeUnless { graph.account.handlesCallback(it) || graph.link.handlesLink(it) } }
         setContent {
             val settings by graph.settings.state.collectAsState()
             val level by graph.level.collectAsState()
@@ -54,7 +54,7 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         val graph = (application as AniMixApplication).graph
         // The AniMix sign-in returns here from the browser; the account screen shows the progress.
-        pendingLink = intent.dataString?.let { link -> link.takeUnless { graph.account.handlesCallback(it) } }
+        pendingLink = intent.dataString?.let { link -> link.takeUnless { graph.account.handlesCallback(it) || graph.link.handlesLink(it) } }
     }
 
     // «Плеер+»: Home during a playing episode continues it in a small window.
@@ -72,6 +72,8 @@ class MainActivity : ComponentActivity() {
         super.onStop()
         val graph = (application as AniMixApplication).graph
         graph.social.setActive(false)
+        // Horizon Link listens only while AniMix is in front; Android would stop it in the background anyway.
+        graph.link.setActive(false)
         graph.watchFlow.pause()
         graph.scope.launch { graph.flushUserData() }
         // Launchers may close a running app whose entry changes, so the icon switches once AniMix is away.
@@ -80,5 +82,6 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         (application as AniMixApplication).graph.social.setActive(true)
+        (application as AniMixApplication).graph.link.setActive(true)
     }
 }

@@ -89,6 +89,8 @@ data class Settings(
     val dubbingByAnime: Map<String, String> = emptyMap(),
     /** «Жидкое стекло»: lit glass edges, the sheen and the liquid motion; off leaves calm frosted glass. */
     val liquidGlass: Boolean = true,
+    /** «Статичный отблеск» (1.5): the light on glass edges stays at the upper left instead of following tilt or the cursor. */
+    val staticGlint: Boolean = false,
     /** The last search queries, newest first; kept on this device only. */
     val recentSearches: List<String> = emptyList(),
     /** Monday (day index) of the week whose AniPulse issue was read: the home entry waits for the next week. */

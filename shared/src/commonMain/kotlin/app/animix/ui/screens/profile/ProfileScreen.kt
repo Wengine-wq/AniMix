@@ -39,8 +39,6 @@ import kotlin.time.Instant
 fun ProfileScreen(graph: AppGraph, navigator: Navigator, contentPadding: PaddingValues) {
     val library by graph.library.state.collectAsState()
     val achievements by graph.achievements.progress.collectAsState()
-    val account by graph.account.state.collectAsState()
-    val social by graph.social.state.collectAsState()
     val stats = remember(library) { library.stats() }
     val level by graph.level.collectAsState()
     val badge = achievements.firstOrNull { it.unlocked && it.achievement.id == library.profile.badgeAchievementId }
@@ -56,7 +54,7 @@ fun ProfileScreen(graph: AppGraph, navigator: Navigator, contentPadding: Padding
             // Notifications live in the menu; the menu button carries their unread count, so the header
             // keeps two actions and nothing is offered twice. New episodes reach guests too.
             val notices by graph.notifier.notices.collectAsState()
-            val unread = (if (account.user != null) social.incomingRequests().size else 0) + notices.count { !it.read }
+            val unread = notices.count { !it.read }
             Box {
                 IconCircle(AniMixIcons.Menu, { navigator.push(Route.Menu) },
                     contentDescription = if (unread > 0) "Меню. Новых уведомлений: $unread" else "Меню")
@@ -64,22 +62,20 @@ fun ProfileScreen(graph: AppGraph, navigator: Navigator, contentPadding: Padding
             }
         }
         Spacer(Modifier.height(20.dp))
-        val self = social.devices.firstOrNull { it.id == graph.social.deviceId }
         // Editing is the pencil in the header; a tap on one's own avatar is not a hidden second way in.
+        // Presence was the server's; a local profile shows no «в сети».
         ProfileIdentity(library.profile, badge,
-            onBadge = { navigator.push(Route.Achievements) }, level = level,
-            online = if (account.user != null) self?.online() ?: (social.error == null) else null,
-            lastSeenAt = self?.seenAt)
+            onBadge = { navigator.push(Route.Achievements) }, level = level)
         Spacer(Modifier.height(20.dp))
         // The person stays on the page itself; their numbers sit on frosted plates over the soft
         // backdrop of their own banner, one plate per subject.
         GlassPlate {
-            // Friends live with the other numbers of the profile; a tap opens the list.
+            // The fourth number used to be friends; awards are the one that grows with the person here.
             ProfileStats(listOf(
                 StatItem(profileHours(stats.totalMinutes), "часов в AniMix"),
                 StatItem(stats.episodes.toString(), "серий"),
                 StatItem(stats.completed.toString(), "завершено"),
-                StatItem(if (account.user != null) social.acceptedFriends().size.toString() else "—", "друзей") { navigator.push(Route.Friends) },
+                StatItem(achievements.count { it.unlocked }.toString(), "наград") { navigator.push(Route.Achievements) },
             ))
         }
         Spacer(Modifier.height(12.dp))

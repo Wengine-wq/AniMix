@@ -38,8 +38,9 @@ import app.animix.ui.theme.AniMixTheme
 fun MenuScreen(graph: AppGraph, navigator: Navigator, padding: PaddingValues) {
     val library by graph.library.state.collectAsState()
     val achievements by graph.achievements.progress.collectAsState()
-    val account by graph.account.state.collectAsState()
-    val social by graph.social.state.collectAsState()
+    val link by graph.link.state.collectAsState()
+    var paused by remember { mutableStateOf(false) }
+    if (paused) ServerPauseDialog({ paused = false }, onDevices = { navigator.push(Route.SettingsSection("Devices")) }, feature = "Друзья")
     val settings by graph.settings.state.collectAsState()
     val notices by graph.notifier.notices.collectAsState()
     val level by graph.level.collectAsState()
@@ -52,19 +53,17 @@ fun MenuScreen(graph: AppGraph, navigator: Navigator, padding: PaddingValues) {
         val streak = remember(library) { app.animix.core.localDayIndex().let { today -> app.animix.data.library.streaks(library.episodeDays().filterTo(HashSet()) { it <= today }, today).first } }
         LevelCard(library.profile, level, streak) { navigator.push(Route.Level) }
         Spacer(Modifier.height(12.dp))
-        val requests = social.incomingRequests().size
-        val unread = notices.count { !it.read } + if (account.user != null) requests else 0
+        val unread = notices.count { !it.read }
         MenuGrid(listOfNotNull(
             MenuTile(AniMixIcons.Trophy, "Достижения", "из ${achievements.size}", "${achievements.count { it.unlocked }}") { navigator.push(Route.Achievements) },
-            MenuTile(AniMixIcons.User, "Друзья", when {
-                account.user == null -> "После входа"
-                requests > 0 -> "Заявок: $requests"
-                else -> "В друзьях"
-            }, if (account.user != null) "${social.acceptedFriends().size}" else null, accent = requests > 0) { navigator.push(Route.Friends) },
+            // Friends need the server: the place stays where people look for it and says why it is quiet.
+            MenuTile(AniMixIcons.User, "Друзья", "На паузе", muted = true) { paused = true },
             MenuTile(AniMixIcons.History, "История", last?.anime?.title ?: "Пока пусто") { navigator.push(Route.History) },
             MenuTile(AniMixIcons.Bell, "Уведомления", if (unread > 0) "Новых" else "Новых нет",
                 if (unread > 0) "$unread" else null, accent = unread > 0) { navigator.push(Route.Notifications) },
             MenuTile(AniMixIcons.Pulse, "AniPulse", "Ваша аниме-неделя") { navigator.push(Route.Pulse) },
+            MenuTile(AniMixIcons.Link, "Устройства", if (link.peers.isEmpty()) "Связать телефон и ПК" else "Horizon Link",
+                link.peers.size.takeIf { it > 0 }?.toString()) { navigator.push(Route.SettingsSection("Devices")) },
         ))
         Spacer(Modifier.height(28.dp))
         Txt("Приложение", AniMixTheme.type.heading)
@@ -77,7 +76,7 @@ fun MenuScreen(graph: AppGraph, navigator: Navigator, padding: PaddingValues) {
 }
 
 private class MenuTile(val icon: ImageVector, val title: String, val detail: String, val value: String? = null,
-    val accent: Boolean = false, val onClick: () -> Unit)
+    val accent: Boolean = false, val muted: Boolean = false, val onClick: () -> Unit)
 
 /** Two cards in a row on a phone, three on a wide screen; every card of a row has the same height. */
 @Composable
@@ -107,14 +106,14 @@ private fun MenuCard(tile: MenuTile, modifier: Modifier) {
             .focusOutline(interaction, shape).padding(16.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(40.dp).clip(CircleShape).background(colors.accentSoft), contentAlignment = Alignment.Center) {
-                Icon(tile.icon, null, Modifier.size(20.dp), tint = colors.accent)
+            Box(Modifier.size(40.dp).clip(CircleShape).background(if (tile.muted) colors.chip else colors.accentSoft), contentAlignment = Alignment.Center) {
+                Icon(tile.icon, null, Modifier.size(20.dp), tint = if (tile.muted) colors.textMuted else colors.accent)
             }
             Spacer(Modifier.weight(1f))
             if (tile.value != null) Txt(tile.value, AniMixTheme.type.title, maxLines = 1)
         }
         Spacer(Modifier.weight(1f).heightIn(min = 14.dp))
-        Txt(tile.title, AniMixTheme.type.bodyStrong, maxLines = 1)
+        Txt(tile.title, AniMixTheme.type.bodyStrong, maxLines = 1, color = if (tile.muted) colors.textSecondary else colors.textPrimary)
         Spacer(Modifier.height(2.dp))
         Txt(tile.detail, AniMixTheme.type.caption, color = if (tile.accent) colors.accentText else colors.textSecondary, maxLines = 2)
     }

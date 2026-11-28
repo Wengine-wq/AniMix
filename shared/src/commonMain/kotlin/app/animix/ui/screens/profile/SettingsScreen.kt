@@ -28,7 +28,7 @@ import kotlinx.coroutines.launch
 /** Settings are grouped into categories; each opens its own page. */
 private enum class SettingsCategory(val title: String, val icon: ImageVector) {
     Account("Аккаунт", AniMixIcons.User),
-    Privacy("Приватность", AniMixIcons.Lock),
+    Devices("Устройства", AniMixIcons.Link),
     Appearance("Внешний вид", AniMixIcons.Palette),
     Playback("Воспроизведение", AniMixIcons.Play),
     Notifications("Уведомления", AniMixIcons.Bell),
@@ -44,8 +44,7 @@ private enum class SettingsCategory(val title: String, val icon: ImageVector) {
 @Composable
 fun SettingsScreen(graph: AppGraph, navigator: Navigator, contentPadding: PaddingValues) {
     val settings by graph.settings.state.collectAsState()
-    val account by graph.account.state.collectAsState()
-    LaunchedEffect(Unit) { graph.account.load() }
+    val link by graph.link.state.collectAsState()
     ScreenColumn(contentPadding) {
         PageHeader("Настройки", { navigator.back() }, Modifier.padding(top = 12.dp))
         Spacer(Modifier.height(24.dp))
@@ -64,7 +63,7 @@ fun SettingsScreen(graph: AppGraph, navigator: Navigator, contentPadding: Paddin
         // History, achievements and «О приложении» live in the profile menu; settings hold only settings.
         // Four named groups instead of one long list: what it is about reads before the rows.
         val groups = listOf(
-            "Профиль" to listOf(SettingsCategory.Account, SettingsCategory.Privacy),
+            "Профиль" to listOf(SettingsCategory.Account, SettingsCategory.Devices),
             "Просмотр" to listOf(SettingsCategory.Appearance, SettingsCategory.Playback, SettingsCategory.Notifications),
             "Коллекция" to listOf(SettingsCategory.Lists, SettingsCategory.Downloads, SettingsCategory.Import),
             "Устройство" to listOf(SettingsCategory.Network, SettingsCategory.Performance, SettingsCategory.Data),
@@ -83,8 +82,8 @@ fun SettingsScreen(graph: AppGraph, navigator: Navigator, contentPadding: Paddin
                     SettingsCategory.Performance -> settings.playerMode.label + if (settings.batterySaver) " · экономия" else ""
                     SettingsCategory.Notifications -> if (settings.notifyNewEpisodes) "Новые серии" else "Выключены"
                     SettingsCategory.Data -> "Объём и очистка"
-                    SettingsCategory.Account -> account.user?.name ?: "Локальный профиль"
-                    SettingsCategory.Privacy -> if (account.user != null) "Кто видит коллекцию" else "После входа"
+                    SettingsCategory.Account -> "Локальный профиль"
+                    SettingsCategory.Devices -> when (link.peers.size) { 0 -> "Horizon Link"; 1 -> link.peers.first().name; else -> "Связано: ${link.peers.size}" }
                     SettingsCategory.About -> AppRelease.version
                 }
                 NavRow(category.title, category.icon, onClick = { navigator.push(Route.SettingsSection(category.name)) }, trailing = summary)
@@ -131,6 +130,18 @@ fun SettingsSectionScreen(graph: AppGraph, navigator: Navigator, contentPadding:
                         subtitle = if (settings.batterySaver) "Отключено режимом экономии батареи"
                             else "Блики на стекле и живое движение",
                         enabled = !settings.batterySaver)
+                    Divider()
+                    // 1.5: the light on glass edges answers to the phone's tilt (the cursor on a PC); off keeps it still.
+                    ToggleRow("Живой отблеск", !settings.staticGlint && settings.liquidGlass && !settings.batterySaver,
+                        { value -> graph.settings.update { it.copy(staticGlint = !value) } }, AniMixIcons.Sun,
+                        subtitle = when {
+                            settings.batterySaver -> "Отключено режимом экономии батареи"
+                            !settings.liquidGlass -> "Нужно жидкое стекло"
+                            !settings.staticGlint -> if (app.animix.core.Platform.name == "Android") "Грани стекла ловят свет, когда вы наклоняете телефон"
+                                else "Грани стекла ловят свет вслед за курсором"
+                            else -> "Отблеск статичный — свет всегда сверху слева"
+                        },
+                        enabled = settings.liquidGlass && !settings.batterySaver)
                     Divider()
                     ToggleRow("Экономия батареи", settings.batterySaver,
                         { value -> graph.settings.update { it.copy(batterySaver = value) } }, AniMixIcons.Battery,
@@ -204,7 +215,7 @@ fun SettingsSectionScreen(graph: AppGraph, navigator: Navigator, contentPadding:
             SettingsCategory.About -> AboutSection(graph)
             SettingsCategory.Data -> StorageSection(graph, navigator)
             SettingsCategory.Account -> AccountSection(graph, navigator)
-            SettingsCategory.Privacy -> PrivacySection(graph, navigator)
+            SettingsCategory.Devices -> DevicesSection(graph, navigator)
         }
     }
 }

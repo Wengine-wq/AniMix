@@ -158,9 +158,12 @@ fun App(graph: AppGraph, navigator: Navigator = remember { Navigator() }, startL
 
     val level by graph.level.collectAsState()
     AniMixTheme(settings.themeMode.at(level.level), settings.animationsEnabled, settings.batterySaver, settings.liquidGlass) {
+      app.animix.ui.components.ProvideGlassLight(live = !settings.staticGlint && settings.liquidGlass && !settings.batterySaver) {
         if (initialized) {
             AppShell(graph, navigator, onExit)
-            app.animix.ui.screens.profile.HorizonIncoming(graph,navigator)
+            app.animix.ui.screens.profile.HorizonIncoming(graph, navigator)
+            app.animix.ui.screens.profile.PairRequestDialog(graph)
+            app.animix.ui.screens.profile.ServerPauseNotice(graph, navigator)
             // Once per launch, over any screen; «Позже» leaves it in Settings until the next start.
             app.animix.ui.screens.home.UpdateDialog(graph)
         }
@@ -170,6 +173,7 @@ fun App(graph: AppGraph, navigator: Navigator = remember { Navigator() }, startL
                 message = "Сохранённые файлы не сброшены. Проверьте доступ к хранилищу или восстановите резервную копию и повторите загрузку.",
                 icon = AniMixIcons.Refresh, actionLabel = "Повторить", onAction = { retry++ })
         }
+      }
     }
 }
 
@@ -355,15 +359,15 @@ private fun Content(graph: AppGraph, navigator: Navigator, padding: PaddingValue
                     route == Route.Lists -> ListsScreen(graph, navigator, padding, showBack = true)
                     route == Route.Achievements -> AchievementsScreen(graph, navigator, padding)
                     route == Route.History -> HistoryScreen(graph, navigator, padding)
-                    route == Route.Friends -> app.animix.ui.screens.profile.FriendsScreen(graph,navigator,padding)
+                    route == Route.Friends -> app.animix.ui.screens.profile.ServerPausedPage("Друзья", navigator, padding)
                     route == Route.Menu -> app.animix.ui.screens.profile.MenuScreen(graph, navigator, padding)
                     route == Route.Level -> app.animix.ui.screens.profile.LevelScreen(graph, navigator, padding)
                     route == Route.Notifications -> app.animix.ui.screens.profile.NotificationsScreen(graph, navigator, padding)
-                    route is Route.FriendProfile -> app.animix.ui.screens.profile.FriendProfileScreen(graph,navigator,route.id,padding)
+                    route is Route.FriendProfile -> app.animix.ui.screens.profile.ServerPausedPage("Профили друзей", navigator, padding)
                     route == Route.Collections -> app.animix.ui.screens.collections.CollectionsScreen(graph, navigator, padding)
                     route is Route.Collection -> app.animix.ui.screens.collections.CollectionScreen(graph, navigator, route.id, padding)
-                    route is Route.FriendCollection -> app.animix.ui.screens.profile.FriendCollectionScreen(graph, navigator, route.id, padding)
-                    route is Route.FriendAchievements -> app.animix.ui.screens.profile.FriendAchievementsScreen(graph, navigator, route.id, padding)
+                    route is Route.FriendCollection -> app.animix.ui.screens.profile.ServerPausedPage("Профили друзей", navigator, padding)
+                    route is Route.FriendAchievements -> app.animix.ui.screens.profile.ServerPausedPage("Профили друзей", navigator, padding)
                     route is Route.Reviews -> ReviewsScreen(graph, navigator, route.anime, padding)
                     route is Route.Watch -> WatchScreen(graph, navigator, route.anime, padding, route.episode)
                     route is Route.Offline -> OfflineWatchScreen(graph, navigator, route.downloadId, padding)

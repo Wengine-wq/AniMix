@@ -35,9 +35,15 @@ class AppGraph {
         achievements.load()
         watchFlow.load()
         downloads.load()
-        account.load()
-        accountSync.start()
-        social.start()
+        // 1.5: the account server is paused. The account, its sync and friends stay in the code for the
+        // day it returns, but nothing starts and nothing calls it; Horizon Link keeps devices together.
+        if (!app.animix.data.account.AniMixServer.SUSPENDED) {
+            account.load()
+            accountSync.start()
+            social.start()
+        }
+        link.start()
+        link.setActive(true)
         notifier.start()
         initialized = true
         // New episodes of «Смотрю»: soon after start, then every half hour while AniMix runs.
@@ -138,6 +144,8 @@ class AppGraph {
     val accountSync = app.animix.data.account.AccountSync(account, library, achievements, settings, DiskStore(Platform.dataDir), scope,
         titles = { ids -> ids.chunked(50).flatMap { shikimori.byIds(it) } })
     val social = app.animix.data.account.AccountSocial(account, DiskStore(Platform.dataDir), scope)
+    /** Horizon Link: linked devices on the same network keep one collection and hand episodes over, no server. */
+    val link = app.animix.data.link.HorizonLink(library, achievements, settings, DiskStore(Platform.dataDir), scope)
     val legacy = app.animix.data.legacy.LegacyMigration(scope, library, achievements, account, titles = { ids -> shikimori.byIds(ids) })
     val imports = app.animix.data.importer.ImportJobs(scope, library, shikimoriAccount, anixart, anixartMatcher)
 

@@ -324,7 +324,7 @@ private fun PlayerArea(
                 initialPositionMs = library.entry(anime)?.episodePositions?.get(episode.number) ?: 0L,
                 onProgress = { graph.library.saveEpisodePosition(anime, episode.number, it) },
                 onFrame = { graph.lastFrames.save(anime.key, it) },
-                onPlayerBound = { player -> graph.social.bind(player,anime,episode.number,dubbing.key){graph.settings.state.value.preferredQuality?:"Авто"} },
+                onPlayerBound = { player -> graph.link.bind(player, anime, episode.number, dubbing.key){graph.settings.state.value.preferredQuality?:"Авто"} },
                 horizon = { app.animix.ui.screens.profile.HorizonButton(graph) },
                 onCompleted = {
                     graph.library.saveEpisodePosition(anime, episode.number, 0)
@@ -442,11 +442,8 @@ internal fun EpisodeCell(episode: Episode, selected: Boolean, watched: Boolean, 
         if (saved) {
             Icon(AniMixIcons.Download, "Скачано", Modifier.align(Alignment.TopStart).padding(5.dp).size(11.dp), tint = colors.textMuted)
         }
-        if (progress != null && !watched) {
-            Box(Modifier.align(Alignment.BottomCenter).padding(horizontal = 10.dp).padding(bottom = 6.dp).fillMaxWidth().height(2.dp).clip(AniMixTheme.shapes.pill).background(colors.outline)) {
-                Box(Modifier.fillMaxWidth(progress).fillMaxHeight().background(colors.accent))
-            }
-        }
+        // How far it got runs around the cell itself, clockwise from the top: the number stays clean.
+        if (progress != null && !watched) app.animix.ui.components.ProgressRim(progress, AniMixTheme.shapes.medium, Modifier.matchParentSize())
     }
 }
 

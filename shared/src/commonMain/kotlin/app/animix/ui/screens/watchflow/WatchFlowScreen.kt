@@ -396,7 +396,7 @@ private fun FlowSessionScreen(graph: AppGraph, navigator: Navigator, padding: Pa
                     onRefresh = stream::refresh, playbackAllowed = state.phase == FlowPhase.Running,
                     onPlayerBound = { player ->
                         val flow=graph.watchFlow.bind(player)
-                        val social=graph.social.bind(player,item.anime,item.episode.number,item.dubbingKey){graph.settings.state.value.preferredQuality?:"Авто"}
+                        val social=graph.link.bind(player,item.anime,item.episode.number,item.dubbingKey){graph.settings.state.value.preferredQuality?:"Авто"}
                         val release: () -> Unit = { flow();social() }
                         release
                     },

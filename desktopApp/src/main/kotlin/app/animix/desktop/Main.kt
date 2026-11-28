@@ -34,6 +34,7 @@ fun main(args: Array<String>) {
         }
         val exit: () -> Unit = {
             graph.social.setActive(false)
+            graph.link.setActive(false)
             graph.watchFlow.pause()
             runBlocking { graph.downloads.shutdown(); graph.flushUserData() }
             exitApplication()

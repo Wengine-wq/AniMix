@@ -39,6 +39,11 @@ import kotlin.time.Instant
 
 /** The AniMix account server. One address for sign-in, the online profile and lists. */
 object AniMixServer {
+    /**
+     * AniMix 1.5: the servers are paused until further notice. Sign-in, cloud sync, friends and presence
+     * do not start; every place that needed them shows [app.animix.ui.screens.profile.ServerPauseDialog].
+     */
+    const val SUSPENDED = true
     const val BASE_URL = "https://193-124-64-116.sslip.io"
     /** The only return address the server accepts after Google sign-in. */
     /**

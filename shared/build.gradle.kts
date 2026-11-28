@@ -53,7 +53,11 @@ kotlin {
             implementation(libs.kotlinx.coroutines.test)
             implementation(libs.ktor.client.mock)
         }
+        // Horizon Link's sockets and cryptography are plain JVM code, shared by both targets.
+        androidMain { kotlin.srcDir("src/jvmShared/kotlin") }
+        getByName("desktopMain") { kotlin.srcDir("src/jvmShared/kotlin") }
         androidMain.dependencies {
+            implementation(libs.zxing.core)
             implementation(libs.androidx.activity.compose)
             implementation(libs.media3.exoplayer)
             implementation(libs.media3.hls)
@@ -63,6 +67,7 @@ kotlin {
             implementation(libs.kotlinx.coroutines.android)
         }
         getByName("desktopMain").dependencies {
+            implementation(libs.zxing.core)
             implementation(libs.vlcj)
             implementation(libs.ktor.client.okhttp)
             implementation(libs.kotlinx.coroutines.swing)
