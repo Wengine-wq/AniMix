@@ -41,6 +41,39 @@ internal inline fun <reified T> threeWay(base: T, local: T, remote: T): T =
 private fun <K> earliest(a: Map<K, Long>, b: Map<K, Long>) = (a.keys + b.keys).associateWith { minOf(a[it] ?: Long.MAX_VALUE, b[it] ?: Long.MAX_VALUE) }
 private fun <K> maximum(a: Map<K, Long>, b: Map<K, Long>) = (a.keys + b.keys).associateWith { maxOf(a[it] ?: 0, b[it] ?: 0) }
 
+/** Merge each episode independently, including explicit clears and older records without stamps. */
+private fun mergePositions(base: LibraryEntry?, local: LibraryEntry?, remote: LibraryEntry?): Pair<Map<String, Long>, Map<String, Long>> {
+    fun stamp(entry: LibraryEntry?, key: String): Long = entry?.positionUpdatedAt?.get(key)
+        ?: if (entry?.episodePositions?.containsKey(key) == true) entry.updatedAt else 0
+    val keys = listOfNotNull(base, local, remote).flatMap { it.episodePositions.keys + it.positionUpdatedAt.keys }.toSet()
+    val positions = mutableMapOf<String, Long>()
+    val stamps = mutableMapOf<String, Long>()
+    for (key in keys) {
+        val before = base?.episodePositions?.get(key)
+        val left = local?.episodePositions?.get(key)
+        val right = remote?.episodePositions?.get(key)
+        val leftStamp = stamp(local, key)
+        val rightStamp = stamp(remote, key)
+        val leftExplicit = local?.positionUpdatedAt?.containsKey(key) == true
+        val rightExplicit = remote?.positionUpdatedAt?.containsKey(key) == true
+        val chosen = when {
+            leftExplicit && !rightExplicit -> local
+            rightExplicit && !leftExplicit -> remote
+            left == right -> if (leftStamp >= rightStamp) local else remote
+            leftStamp > 0 && rightStamp > 0 -> if (leftStamp >= rightStamp) local else remote
+            left != null && rightStamp == 0L -> local
+            right != null && leftStamp == 0L -> remote
+            left == before -> remote
+            right == before -> local
+            leftStamp >= rightStamp -> local
+            else -> remote
+        }
+        chosen?.episodePositions?.get(key)?.let { positions[key] = it }
+        stamp(chosen, key).takeIf { it > 0 }?.let { stamps[key] = it }
+    }
+    return positions to stamps
+}
+
 internal fun mergeAwards(a: AchievementState, b: AchievementState): AchievementState {
     val unlocked = earliest(a.unlocked, b.unlocked)
     return AchievementState(unlocked, maximum(a.counters, b.counters),
@@ -50,7 +83,11 @@ internal fun mergeAwards(a: AchievementState, b: AchievementState): AchievementS
 
 internal fun mergeLibrary(base: LibraryData, local: LibraryData, remote: LibraryData): LibraryData {
     val merged = threeWay(base, local, remote)
-    val entries = merged.entries.mapValues { (key, entry) ->
+    // A stale peer must never discard locally measured playback, even when its old snapshot
+    // predates the entry. Explicit list changes still follow the three-way merge.
+    val playbackEntries = remote.entries.filterValues { it.viewing.isNotEmpty() || it.positionUpdatedAt.isNotEmpty() || it.episodePositions.isNotEmpty() } +
+        local.entries.filterValues { it.viewing.isNotEmpty() || it.positionUpdatedAt.isNotEmpty() || it.episodePositions.isNotEmpty() }
+    val entries = (playbackEntries + merged.entries).mapValues { (key, entry) ->
         val left = local.entries[key]; val right = remote.entries[key]
         // Playback evidence is a union, never a sum or a reconstruction from list marks.
         val viewing = (left?.viewing.orEmpty().keys + right?.viewing.orEmpty().keys).associateWith { number ->
@@ -62,7 +99,9 @@ internal fun mergeLibrary(base: LibraryData, local: LibraryData, remote: Library
         }
         val imported = listOfNotNull(left?.importedViewing, right?.importedViewing)
         // Half an episode on the phone and the rest on the PC is a watched episode once united.
-        entry.copy(viewing = viewing, importedViewing = if (imported.isEmpty()) null else ImportedViewing(
+        val (positions, stamps) = mergePositions(base.entries[key], left, right)
+        entry.copy(viewing = viewing, episodePositions = positions, positionUpdatedAt = stamps,
+            importedViewing = if (imported.isEmpty()) null else ImportedViewing(
             imported.any { it.completed }, imported.maxOf { it.episodesWatched })).confirmQualifiedViewing(app.animix.core.TrustedClock.now())
     }
     return merged.copy(entries = entries, legacyWatchSeconds = maxOf(local.legacyWatchSeconds, remote.legacyWatchSeconds),

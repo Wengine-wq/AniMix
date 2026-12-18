@@ -35,7 +35,7 @@ import kotlinx.serialization.Serializable
     val active get() = status in setOf(DownloadStatus.Resolving, DownloadStatus.Downloading, DownloadStatus.Assembling)
 }
 
-/** Persistent single-worker queue: resolve each episode only when it reaches the head. */
+/** Persistent queue. Resolve an episode only when a worker can start it. */
 class DownloadManager(
     private val scope: CoroutineScope,
     private val resolver: KodikResolver,
@@ -45,6 +45,7 @@ class DownloadManager(
     /** Pauses between attempts after a network drop (screen off, Wi-Fi switching): about four minutes in all. */
     private val retryDelaysMs: List<Long> = listOf(3_000, 8_000, 15_000, 30_000, 60_000, 120_000),
     parallelism: () -> Int = { 3 },
+    private val concurrentDownloads: () -> Int = { 1 },
     private val onCompleted: (String) -> Unit = {},
 ) {
     private val pipeline = HlsDownload(http, files, assembler, parallelism)
@@ -56,9 +57,8 @@ class DownloadManager(
     private val ready = CompletableDeferred<Unit>()
     private val wake = Channel<Unit>(Channel.CONFLATED)
     private data class Progress(val id: String, val done: Int, val total: Int, val bytes: Long, val muxing: Boolean)
-    private val progressUpdates = Channel<Progress>(Channel.CONFLATED)
-    private var activeId: String? = null
-    private var activeJob: Job? = null
+    private val progressUpdates = Channel<Progress>(Channel.BUFFERED)
+    private val activeJobs = mutableMapOf<String, Job>()
     private var lastPersist = 0L
 
     init {
@@ -76,20 +76,34 @@ class DownloadManager(
                         downloadProgress(item.title, if (event.total > 0) (event.done * 100 / event.total).coerceIn(0, 100) else null)
                     }
                 } catch (cancel: CancellationException) { throw cancel }
-                catch (_: Exception) { mutableNotice.value = "Не удалось сохранить очередь. Проверьте свободное место."; activeJob?.cancel() }
+                catch (_: Exception) {
+                    mutableNotice.value = "Не удалось сохранить очередь. Проверьте свободное место."
+                    lock.withLock { activeJobs.values.forEach { it.cancel() } }
+                }
             }
         }
         scope.launch(Dispatchers.IO) {
             if (!awaitStorage()) return@launch
             for (signal in wake) {
-                while (true) {
-                    val job = lock.withLock {
-                        val item = mutable.value.firstOrNull { it.status == DownloadStatus.Queued } ?: return@withLock null
-                        mutable.value = mutable.value.map { if (it.id == item.id) it.copy(status = DownloadStatus.Resolving, error = null) else it }
-                        scope.launch(Dispatchers.IO, start = CoroutineStart.LAZY) { process(item) }.also { activeId = item.id; activeJob = it }
-                    } ?: break
-                    job.start(); job.join()
-                    lock.withLock { if (activeJob === job) { activeJob = null; activeId = null } }
+                val jobs = lock.withLock {
+                    val slots = (concurrentDownloads().coerceIn(1, 2) - activeJobs.size).coerceAtLeast(0)
+                    val next = mutable.value.filter { it.status == DownloadStatus.Queued && it.id !in activeJobs }.take(slots)
+                    val ids = next.map { it.id }.toSet()
+                    mutable.value = mutable.value.map { if (it.id in ids) it.copy(status = DownloadStatus.Resolving, error = null) else it }
+                    next.map { item ->
+                        val job = scope.launch(Dispatchers.IO, start = CoroutineStart.LAZY) { process(item) }
+                        activeJobs[item.id] = job
+                        item.id to job
+                    }
+                }
+                jobs.forEach { (id, job) ->
+                    job.invokeOnCompletion {
+                        scope.launch {
+                            lock.withLock { if (activeJobs[id] === job) activeJobs.remove(id) }
+                            wake.trySend(Unit)
+                        }
+                    }
+                    job.start()
                 }
             }
         }
@@ -159,7 +173,7 @@ class DownloadManager(
         val job = lock.withLock {
             mutable.value = mutable.value.map { if (it.id == id && it.status != DownloadStatus.Completed) it.copy(status = DownloadStatus.Paused) else it }
             persist()
-            activeJob.takeIf { activeId == id }
+            activeJobs[id]
         }
         job?.cancelAndJoin()
     }
@@ -175,9 +189,10 @@ class DownloadManager(
         ready.await()
         val job = lock.withLock {
             mutable.value = mutable.value.map { if (it.status == DownloadStatus.Queued || it.active) it.copy(status = DownloadStatus.Paused) else it }
-            persist(); activeJob
+            persist(); activeJobs.values.toList()
         }
-        job?.cancelAndJoin()
+        job.forEach { it.cancel() }
+        job.joinAll()
         downloadActivity(false) {}
     }
     /** Desktop exit: do not wait for initialization if the app closes during startup. */
@@ -185,7 +200,7 @@ class DownloadManager(
     suspend fun resumeAll() { ready.await(); mutable.value.filter { it.status in setOf(DownloadStatus.Paused, DownloadStatus.Failed) }.forEach { resume(it.id) } }
     suspend fun remove(id: String) = withContext(Dispatchers.IO) {
         pause(id)
-        files.deleteTree("work/$id"); files.delete("$id.mp4"); files.delete("$id.assembling.mp4")
+        files.deleteTree("work/$id"); files.deleteTree("media/$id"); files.delete("$id.mp4"); files.delete("$id.assembling.mp4")
         lock.withLock { mutable.value = mutable.value.filterNot { it.id == id }; persist() }
     }
     fun offlineUri(item: DownloadItem): String? = item.file?.takeIf { item.status == DownloadStatus.Completed && files.exists(it) }?.let { localMediaUri(files.absolute(it)) }
@@ -214,8 +229,9 @@ class DownloadManager(
     private suspend fun process(item: DownloadItem) {
         try {
             downloadActivity(true) { scope.launch { pauseAll() } }
-            if (files.exists("${item.id}.mp4") && files.size("${item.id}.mp4") > 0) {
-                update(item.id, true) { it.copy(status = DownloadStatus.Completed, file = "${item.id}.mp4") }
+            val recovered = listOf("${item.id}.mp4", "media/${item.id}/index.m3u8").firstOrNull { files.size(it) > 0 }
+            if (recovered != null) {
+                update(item.id, true) { it.copy(status = DownloadStatus.Completed, file = recovered) }
                 onCompleted(item.id)
                 AppLog.info("Downloads", "episode_completed")
                 return
@@ -236,13 +252,12 @@ class DownloadManager(
                 }
             }
             currentCoroutineContext().ensureActive()
-            check(output != null) { "Не удалось сохранить серию." }
             update(item.id, true) { it.copy(status = DownloadStatus.Completed, file = output, downloadedBytes = files.size(output), error = null) }
             onCompleted(item.id)
             AppLog.info("Downloads", "episode_completed")
         } catch (cancel: CancellationException) {
             withContext(NonCancellable + Dispatchers.IO) {
-                try { update(item.id, true) { if (it.status != DownloadStatus.Completed) it.copy(status = DownloadStatus.Paused) else it } }
+                try { update(item.id, true) { if (it.active) it.copy(status = DownloadStatus.Paused) else it } }
                 catch (_: Exception) { mutableNotice.value = "Не удалось сохранить очередь. Проверьте свободное место." }
             }
             throw cancel
@@ -254,7 +269,7 @@ class DownloadManager(
                     else -> "Не удалось скачать серию. Проверьте соединение и свободное место."
                 }) }
             } catch (_: Exception) { mutableNotice.value = "Не удалось сохранить очередь. Проверьте свободное место." }
-        } finally { if (mutable.value.none { it.status == DownloadStatus.Queued }) downloadActivity(false) {} }
+        } finally { if (mutable.value.none { it.status == DownloadStatus.Queued || it.active }) downloadActivity(false) {} }
     }
 }
 

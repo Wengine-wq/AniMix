@@ -174,22 +174,13 @@ fun AniMixPlayer(
     val bindCallback by rememberUpdatedState(onPlayerBound)
     val allowedNow by rememberUpdatedState(playbackAllowed)
     val playbackRequest by rememberUpdatedState(onPlaybackRequest)
-    var resumeWhenReady by remember(player) { mutableStateOf(false) }
+    var hasLoaded by remember(player) { mutableStateOf(false) }
     DisposableEffect(player) {
         val unbind = bindCallback?.invoke(player)
         onDispose { unbind?.invoke() }
     }
     LaunchedEffect(playbackAllowed) {
-        if (!playbackAllowed) { resumeWhenReady = false; player.pause() }
-        else if (bindCallback != null && !player.state.value.ended) {
-            if (player.state.value.ready) player.play() else resumeWhenReady = true
-        }
-    }
-    LaunchedEffect(state.ready, resumeWhenReady) {
-        if (state.ready && resumeWhenReady && allowedNow) {
-            resumeWhenReady = false
-            if (!player.state.value.ended) player.play()
-        }
+        if (!playbackAllowed) player.pause()
     }
     val qualities = stream.qualities.keys.toList()
     var quality by remember { mutableStateOf(startQuality(qualities, settings.preferredQuality, maxStartQuality)) }
@@ -276,7 +267,9 @@ fun AniMixPlayer(
             snapshot.ready || snapshot.positionMs > 0 -> snapshot.positionMs
             else -> resumePositionMs(initialPositionMs, episode.durationSeconds?.times(1000L), episode.ending)
         }
-        player.load(stream.qualities.getValue(available), stream.headers, position, allowedNow && if (snapshot.ready) snapshot.playing else true)
+        val play = allowedNow && (!hasLoaded || snapshot.playRequested || snapshot.playing)
+        hasLoaded = true
+        player.load(stream.qualities.getValue(available), stream.headers, position, play)
     }
     DisposableEffect(player) {
         onDispose {
@@ -594,15 +587,27 @@ fun AniMixPlayer(
         frame(modifier.fillMaxSize())
     } else if (fullscreen) {
         PlayerFullscreen(onDismiss = { onFullscreenChange(false) }) { frame(Modifier.fillMaxSize()) }
-        Box(
-            modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(AniMixTheme.shapes.large).background(Color.Black).clickable { onFullscreenChange(false) },
+        InlinePlayerFrame(modifier) { frameModifier -> Box(
+            frameModifier.clip(AniMixTheme.shapes.large).background(Color.Black).clickable { onFullscreenChange(false) },
             contentAlignment = Alignment.Center,
         ) {
             Txt("Плеер открыт на весь экран", AniMixTheme.type.caption, color = Color.White.copy(alpha = 0.7f))
-        }
+        } }
     } else {
-        frame(modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(AniMixTheme.shapes.large))
+        InlinePlayerFrame(modifier) { frame(it.clip(AniMixTheme.shapes.large)) }
     }
+    }
+}
+
+/** Limit the inline picture to the visible window even inside a vertically scrolling page. */
+@Composable
+private fun InlinePlayerFrame(modifier: Modifier, content: @Composable (Modifier) -> Unit) {
+    val windowHeight = with(androidx.compose.ui.platform.LocalDensity.current) {
+        androidx.compose.ui.platform.LocalWindowInfo.current.containerSize.height.toDp()
+    }
+    BoxWithConstraints(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        val width = if (windowHeight.value > 0) minOf(maxWidth, windowHeight * 0.78f * (16f / 9f)) else maxWidth
+        content(Modifier.width(width).aspectRatio(16f / 9f))
     }
 }
 

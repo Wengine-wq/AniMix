@@ -4,7 +4,9 @@
 Android decodes with Media3 ExoPlayer; Windows uses the bundled libVLC runtime
 through vlcj. On Windows libVLC renders into memory (`FrameSink`, RV32 frames)
 and Compose draws each frame, so both OSes show the same controls over the
-picture. Other embedded providers retain the existing browser fallback.
+picture. Other embedded providers are marked unavailable in the app. When the
+same episode has a supported dubbing, the watch screen offers to switch to it.
+The watch screen does not open provider pages in an external browser.
 
 The overlay has play/pause, a timeline with the opening and ending marked,
 ±10 seconds (also a double tap on the left/right third), sound/volume, quality
@@ -123,3 +125,9 @@ An unrelated change cannot silently leave these module edits outside the commit.
 Local Git hooks can be explicitly disabled or bypassed by someone with control
 of the checkout. Enforcing the same rule for every machine requires a remote CI
 check and protected branch. This checkout currently has no remote configured.
+
+## Assembly recovery in 1.6
+
+Android first attempts to copy encoded samples from simple, unencrypted TS segments into MP4 using the platform muxer. It checks track formats and timestamps while copying. Unsupported playlists or a failed copy proceed to Media3 export.
+
+MP4 export has a bounded wait. If export fails or times out, the complete local HLS playlist and its parts are moved to the media directory and remain playable in the app. A deliberate cancellation preserves the work directory for resumption. The fallback is an HLS directory, and external apps require all its files.

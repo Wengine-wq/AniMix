@@ -61,7 +61,6 @@ fun MenuScreen(graph: AppGraph, navigator: Navigator, padding: PaddingValues) {
             MenuTile(AniMixIcons.History, "История", last?.anime?.title ?: "Пока пусто") { navigator.push(Route.History) },
             MenuTile(AniMixIcons.Bell, "Уведомления", if (unread > 0) "Новых" else "Новых нет",
                 if (unread > 0) "$unread" else null, accent = unread > 0) { navigator.push(Route.Notifications) },
-            MenuTile(AniMixIcons.Pulse, "AniPulse", "Ваша аниме-неделя") { navigator.push(Route.Pulse) },
             MenuTile(AniMixIcons.Link, "Устройства", if (link.peers.isEmpty()) "Связать телефон и ПК" else "Horizon Link",
                 link.peers.size.takeIf { it > 0 }?.toString()) { navigator.push(Route.SettingsSection("Devices")) },
         ))

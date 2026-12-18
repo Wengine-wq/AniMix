@@ -39,7 +39,6 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.dp
 import app.animix.Ambient
 import app.animix.AppGraph
@@ -55,6 +54,7 @@ import kotlinx.coroutines.launch
 import app.animix.model.Anime
 import app.animix.model.Dubbing
 import app.animix.model.Episode
+import app.animix.model.playableAlternativeFor
 import app.animix.ui.components.IconCircle
 import app.animix.ui.components.Load
 import app.animix.ui.components.MessageState
@@ -163,9 +163,16 @@ fun WatchScreen(graph: AppGraph, navigator: Navigator, opened: Anime, contentPad
     // The range of a long title chosen by hand; a new episode or dubbing returns to the range it is in.
     var pickedRange by rememberSaveable(anime.key, episodeNumber, selectedKey) { mutableStateOf<Int?>(null) }
     val dubbings = (source.value as? Load.Ready)?.value?.dubbings.orEmpty()
-    val selectedDubbing = dubbings.firstOrNull { it.key == selectedKey } ?: dubbings.firstOrNull()
+    val selectedDubbing = dubbings.firstOrNull { it.key == selectedKey } ?: dubbings.firstOrNull { it.isKodik } ?: dubbings.firstOrNull()
     val selectedEpisode = selectedDubbing?.episodes?.firstOrNull { it.number == episodeNumber }
+    val selectDubbing: (Dubbing) -> Unit = { dubbing ->
+        selectedKey = dubbing.key
+        // Keep the episode when possible, otherwise select the closest one.
+        episodeNumber = closestEpisode(dubbing.episodes, episodeNumber)?.number
+        graph.settings.update { it.copy(dubbingByAnime = it.dubbingByAnime + (anime.key to dubbing.key)) }
+    }
     val suggested = if (selectedEpisode == null) resumeEpisode(selectedDubbing?.episodes.orEmpty(), entry) else null
+    val playableAlternative = dubbings.playableAlternativeFor(selectedDubbing, selectedEpisode ?: suggested)
     // Умное соединение: the offered episode is resolved ahead, so «Продолжить» starts at once.
     androidx.compose.runtime.LaunchedEffect(suggested?.iframeUrl, selectedDubbing?.isKodik) {
         val url = suggested?.iframeUrl
@@ -209,7 +216,7 @@ fun WatchScreen(graph: AppGraph, navigator: Navigator, opened: Anime, contentPad
                                 maxLines = 1,
                             )
                         }
-                        IconCircle(AniMixIcons.Clock, { navigator.push(Route.WatchFlow(anime, episodeNumber)) }, contentDescription = "Подготовить Watch flow")
+                        IconCircle(AniMixIcons.Clock, { navigator.push(Route.WatchFlow(anime, episodeNumber)) }, contentDescription = "Подготовить сессию просмотра")
                     }
                     if (!pip) Spacer(Modifier.height(16.dp))
                     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -221,6 +228,7 @@ fun WatchScreen(graph: AppGraph, navigator: Navigator, opened: Anime, contentPad
                             onNext = { next -> episodeNumber = next.number },
                             suggested = suggested,
                             onPlay = { episode -> episodeNumber = episode.number },
+                            onSelectPlayable = playableAlternative?.let { alternative -> { episodeNumber = (selectedEpisode ?: suggested)?.number; selectDubbing(alternative) } },
                             onDownload = { dubbing, episode -> requestDownload(dubbing, listOf(episode)) },
                             // A grid item has no height of its own: the small window gives the video the whole of it,
                             // otherwise the picture is measured to nothing and only a black box with sound remains.
@@ -247,14 +255,9 @@ fun WatchScreen(graph: AppGraph, navigator: Navigator, opened: Anime, contentPad
                 }
                 is Load.Ready -> {
                     val dubbings = state.value.dubbings
-                    val selected = dubbings.firstOrNull { it.key == selectedKey } ?: dubbings.firstOrNull()
+                    val selected = selectedDubbing
                     item(span = { GridItemSpan(maxLineSpan) }) {
-                        DubbingList(dubbings, selected) { dubbing ->
-                            selectedKey = dubbing.key
-                            // Keep watching the same episode; if this dubbing lacks it, take the closest one.
-                            episodeNumber = closestEpisode(dubbing.episodes, episodeNumber)?.number
-                            graph.settings.update { it.copy(dubbingByAnime = it.dubbingByAnime + (anime.key to dubbing.key)) }
-                        }
+                        DubbingList(dubbings, selected, selectDubbing)
                     }
                     if (selected != null) {
                         // A long title is paged by a hundred: the range with the current episode opens first.
@@ -304,11 +307,11 @@ private fun PlayerArea(
     onNext: (Episode) -> Unit,
     suggested: Episode?,
     onPlay: (Episode) -> Unit,
+    onSelectPlayable: (() -> Unit)?,
     onDownload: (Dubbing, Episode) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = AniMixTheme.colors
-    val uriHandler = LocalUriHandler.current
     val settings by graph.settings.state.collectAsState()
     val library by graph.library.state.collectAsState()
     // Survives the switch to the next episode, so autoplay stays on the big screen.
@@ -362,7 +365,7 @@ private fun PlayerArea(
         if (!LocalUiPerformance.current.batterySaver) RemoteImage(anime.posterUrl, Modifier.fillMaxSize().blur(30.dp), shape = RectangleShape, decodeSize = 240)
         Box(Modifier.fillMaxSize().background(Color(0x80000000)))
         Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
-            if (episode == null) {
+            if (episode == null && (dubbing == null || dubbing.isKodik)) {
                 val interaction = remember { MutableInteractionSource() }
                 Box(
                     Modifier.size(56.dp).pressScale(interaction, pressed = 0.92f).clip(CircleShape).background(colors.accentGradient)
@@ -381,12 +384,13 @@ private fun PlayerArea(
                     color = Color.White,
                 )
             } else if (dubbing?.isKodik != true) {
-                Txt("Этот источник можно открыть в браузере", AniMixTheme.type.caption, color = Color.White)
-                Txt(
-                    "Открыть источник",
+                Txt("Для этой озвучки пока нет встроенного плеера", AniMixTheme.type.caption, color = Color.White,
+                    modifier = Modifier.padding(horizontal = 16.dp))
+                if (onSelectPlayable != null) Txt(
+                    "Выбрать доступную озвучку",
                     AniMixTheme.type.label,
                     color = colors.accent,
-                    modifier = Modifier.padding(top = 8.dp).clip(AniMixTheme.shapes.pill).clickable { uriHandler.openUri(episode.iframeUrl) }.padding(horizontal = 12.dp, vertical = 6.dp),
+                    modifier = Modifier.padding(top = 8.dp).clip(AniMixTheme.shapes.pill).clickable(onClick = onSelectPlayable).padding(horizontal = 12.dp, vertical = 6.dp),
                 )
             } else when (stream) {
                 Load.Loading -> {
@@ -416,7 +420,10 @@ private fun DubbingList(dubbings: List<Dubbing>, selected: Dubbing?, onSelect: (
         Txt("Серий пока нет", AniMixTheme.type.caption)
         return
     }
-    SelectionList("Озвучка", dubbings.map { SelectionOption(it.key, it.studio, "${it.player} · ${it.episodes.size} ${episodesWord(it.episodes.size)}") },
+    SelectionList("Озвучка", dubbings.map {
+        val availability = if (it.isKodik) "" else " · недоступно в приложении"
+        SelectionOption(it.key, it.studio, "${it.player} · ${it.episodes.size} ${episodesWord(it.episodes.size)}$availability")
+    },
         selected?.key, AniMixIcons.Mic) { key -> dubbings.firstOrNull { it.key == key }?.let(onSelect) }
 }
 

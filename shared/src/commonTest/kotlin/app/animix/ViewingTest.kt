@@ -144,6 +144,8 @@ class ViewingTest {
         assertEquals(ProfileLevel(2, 150, 0, 250), empty.level(3))
         assertEquals(ProfileLevel(3, 400, 0, 350), empty.level(8))
         assertEquals(ProfileLevel(4, 750, 0, 450), empty.level(15))
+        assertEquals(ProfileLevel(6, 1750, 0, 550), empty.level(35))
+        assertEquals(ProfileLevel(7, 2300, 0, 550), empty.level(46))
         assertEquals(1f / 3, empty.level(1).fraction)
     }
 

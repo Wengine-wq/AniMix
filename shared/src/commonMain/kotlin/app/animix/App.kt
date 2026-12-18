@@ -24,7 +24,7 @@ import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.unit.DpOffset
 import app.animix.ui.components.AmbientBackdrop
 import app.animix.ui.components.LocalHaze
-import app.animix.ui.components.glass
+import app.animix.ui.components.navigationGlass
 import app.animix.ui.components.pressScale
 import app.animix.ui.components.focusOutline
 import app.animix.ui.components.MessageState
@@ -347,7 +347,7 @@ private fun Content(graph: AppGraph, navigator: Navigator, padding: PaddingValue
             CompositionLocalProvider(LocalScreenKey provides key) {
             Box(Modifier.fillMaxSize()) {
                 when {
-                    route == Route.Pulse -> app.animix.ui.screens.pulse.PulseScreen(graph, navigator, padding)
+                    route == Route.Pulse -> app.animix.ui.screens.pulse.PulseUnavailable(navigator, padding)
                     route is Route.Detail -> DetailScreen(graph, navigator, route.anime, padding)
                     route is Route.Catalog -> CatalogScreen(graph, navigator, padding, title = route.title, preset = route.preset, showBack = true)
                     route is Route.Search -> CatalogScreen(graph, navigator, padding, searchMode = true, showBack = true, initialSearch = route.query)
@@ -356,7 +356,6 @@ private fun Content(graph: AppGraph, navigator: Navigator, padding: PaddingValue
                     route is Route.WatchFlow -> WatchFlowScreen(graph, navigator, padding, route.anime, route.episode)
                     route is Route.YearInReview -> app.animix.ui.screens.wrapped.YearInReviewScreen(graph, navigator, route.year)
                     route is Route.SettingsSection -> SettingsSectionScreen(graph, navigator, padding, route.id)
-                    route == Route.Lists -> ListsScreen(graph, navigator, padding, showBack = true)
                     route == Route.Achievements -> AchievementsScreen(graph, navigator, padding)
                     route == Route.History -> HistoryScreen(graph, navigator, padding)
                     route == Route.Friends -> app.animix.ui.screens.profile.ServerPausedPage("Друзья", navigator, padding)
@@ -411,7 +410,7 @@ private fun BottomBar(navigator: Navigator, modifier: Modifier = Modifier) {
             .widthIn(max = 440.dp)
             .fillMaxWidth()
             .dropShadow(shape, Shadow(radius = 24.dp, color = Color.Black.copy(alpha = if (colors.isDark) 0.35f else 0.08f), offset = DpOffset(0.dp, 8.dp)))
-            .glass(shape, tint = 0.7f, lens = true)
+            .navigationGlass()
             .padding(6.dp),
     ) {
         // The pill: measured and placed from the same values as the slots, in the layout pass.
@@ -452,7 +451,9 @@ private fun BottomBar(navigator: Navigator, modifier: Modifier = Modifier) {
                 tabs.forEachIndexed { index, tab ->
                     val selected = navigator.tab == tab
                     val interaction = remember { MutableInteractionSource() }
-                    val tint by animateColorAsState(if (selected) colors.accent else colors.textSecondary, tween(AniMixMotion.Standard))
+                    val tint by animateColorAsState(if (selected) {
+                        if (colors.isDark) colors.accent else colors.accentText
+                    } else colors.textSecondary, tween(AniMixMotion.Standard))
                     // The newly chosen icon gives a small spring bounce as the drop arrives (CineMix 1.0.8).
                     val bounce = remember { androidx.compose.animation.core.Animatable(1f) }
                     val motion = LocalUiPerformance.current.animations

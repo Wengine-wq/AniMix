@@ -316,7 +316,7 @@ internal fun CollectionDistribution(byStatus: Map<ListStatus, Int>, onOpen: (() 
     LaunchedEffect(Unit) { filled = true }
     val grow by app.animix.ui.theme.animateMotionFloatAsState(if (filled && total > 0) 1f else 0f, androidx.compose.animation.core.tween(AniMixMotion.Page * 2))
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Txt("Коллекция", AniMixTheme.type.heading, modifier = Modifier.weight(1f))
+        Txt(app.animix.ui.navigation.Tab.Lists.label, AniMixTheme.type.heading, modifier = Modifier.weight(1f))
         // Lists are edited where they live: the «Списки» tab, one tap from here.
         // The total is in the ring; the corner only offers to open the lists.
         if (onOpen != null) MoreChip("Открыть", onOpen)

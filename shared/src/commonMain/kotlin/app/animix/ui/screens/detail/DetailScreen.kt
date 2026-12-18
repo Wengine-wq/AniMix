@@ -545,7 +545,7 @@ private fun WatchActions(
         app.animix.ui.components.NavRow("Загрузки", AniMixIcons.Download,
             { more = false; if (queued > 0) onSaved() else onDownload() },
             trailing = if (queued > 0) "Готово $downloaded из $queued" else "Скачать серии")
-        app.animix.ui.components.NavRow("Watch flow", AniMixIcons.Clock, { more = false; onFlow() }, trailing = "Просмотр по времени")
+        app.animix.ui.components.NavRow("Сессия просмотра", AniMixIcons.Clock, { more = false; onFlow() }, trailing = "По времени")
         if (onCollection != null) app.animix.ui.components.NavRow("В подборку", AniMixIcons.Layers, { more = false; onCollection() }, trailing = "Свои подборки")
     }
     if (notice != null) Txt(notice, AniMixTheme.type.caption, modifier = Modifier.padding(top = 10.dp))

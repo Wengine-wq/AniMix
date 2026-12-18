@@ -28,6 +28,7 @@ private class DesktopMediaAssembler : MediaAssembler {
             File(outputPath).delete()
             val target = outputPath.replace('\\', '/').replace("'", "\\'")
             check(engine.media().play(localMediaUri(playlistPath), ":sout=#standard{access=file,mux=mp4,dst='$target'}", ":sout-keep", ":no-sout-all")) { "Не удалось начать сборку файла." }
+            engine.controls().setRate(8f)
             withTimeout((durationMs * 2).coerceAtLeast(120_000)) { finished.await() }
             engine.controls().stop() // closes the MP4 muxer before the atomic rename
             check(File(outputPath).length() > 0) { "Сборщик создал пустой файл." }

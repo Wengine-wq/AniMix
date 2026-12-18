@@ -53,6 +53,25 @@ class WatchFlowTest {
         assertTrue(fitFlowQueue(listOf(item), FlowOptions(), availableMs = -1).isEmpty())
     }
 
+    @Test fun speedChangesTheRealTimeBudget() {
+        assertEquals(12 * 60_000L, flowDuration(episode(1), FlowOptions(speed = 2f)))
+        assertEquals(48 * 60_000L, flowDuration(episode(1), FlowOptions(speed = 0.5f)))
+        assertEquals(4, fitFlowQueue((1..4).map { episode(it) }, FlowOptions(minutes = 55, speed = 2f)).size)
+    }
+
+    @Test fun onlyExplicitSessionResumePlaysTheBoundDecoder() = runTest {
+        val flow = engine().apply { load(); add(listOf(episode(1))); start() }
+        val player = FakePlayer()
+        flow.bind(player)
+        flow.pause()
+        assertEquals(0, player.plays)
+        flow.resume()
+        assertEquals(1, player.plays)
+        flow.stop()
+        flow.resume()
+        assertEquals(1, player.plays)
+    }
+
     @Test fun pausedSessionStillExpiresAndPausesTheBoundDecoder() = runTest {
         val clock = Clock()
         val flow = engine(clock).apply { load(); options(FlowOptions(minutes = 1)); add(listOf(episode(1))); start() }
@@ -191,8 +210,9 @@ class WatchFlowTest {
     private class FakePlayer : NativePlayer {
         override val state = MutableStateFlow(PlayerSnapshot())
         var pauses = 0
+        var plays = 0
         override fun load(url: String, headers: Map<String, String>, startPositionMs: Long, playWhenReady: Boolean) = Unit
-        override fun play() = Unit
+        override fun play() { plays++ }
         override fun pause() { pauses++ }
         override fun seekTo(positionMs: Long) = Unit
         override fun setVolume(volume: Float) = Unit

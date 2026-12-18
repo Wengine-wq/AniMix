@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.Serializable
 
 /** One notice in the bell: a new episode of a title from «Смотрю», aired or out in the chosen dubbing. */
@@ -49,6 +50,7 @@ class EpisodeNotifier(
     private val cards: suspend (List<Int>) -> List<Anime>,
     private val source: suspend (Anime) -> WatchSource,
     private val post: (EpisodeNotice) -> Unit,
+    private val shouldPost: () -> Boolean = { true },
 ) {
     private val lock = Mutex()
     private var state = NotifierState()
@@ -73,8 +75,11 @@ class EpisodeNotifier(
         if (!prefs.notifyNewEpisodes || now - state.checkedAt in 0 until minIntervalMs) return@withLock emptyList()
         val watching = library.state.value.entries.values.filter { it.status == ListStatus.Watching }
             .map { it.anime }.filter { it.status != AnimeStatus.Released }
-        val fresh = runCatching { cards(watching.filter { it.source == AnimeSource.Shikimori }.map { it.id }) }
-            .onFailure { AppLog.failure("Notify", "cards", it) }.getOrDefault(emptyList()).associateBy { it.key }
+        val ids = watching.filter { it.source == AnimeSource.Shikimori }.map { it.id }
+        val fresh = try { (if (ids.isEmpty()) emptyList() else cards(ids)).associateBy { it.key } }
+            catch (cancel: CancellationException) { throw cancel }
+            catch (error: Exception) { AppLog.failure("Notify", "cards", error); throw error }
+        var lookupFailed = false
         val added = mutableListOf<EpisodeNotice>()
         val seen = state.seen.toMutableMap()
         for (old in watching) {
@@ -88,8 +93,9 @@ class EpisodeNotifier(
             current = current.copy(aired = maxOf(current.aired, anime.episodesAired))
             val dubbingKey = prefs.dubbingByAnime[anime.key]
             if (prefs.notifyDubbing && dubbingKey != null && now - current.dubbingCheckedAt !in 0 until DUBBING_INTERVAL) {
-                val count = runCatching { source(anime).dubbings.firstOrNull { it.key == dubbingKey } }
-                    .onFailure { AppLog.failure("Notify", "dubbing", it) }.getOrNull()
+                val count = try { source(anime).dubbings.firstOrNull { it.key == dubbingKey } }
+                    catch (cancel: CancellationException) { throw cancel }
+                    catch (error: Exception) { AppLog.failure("Notify", "dubbing", error); lookupFailed = true; null }
                     ?.let { dubbing -> dubbing.studio to (dubbing.episodes.mapNotNull { it.number.toDoubleOrNull()?.toInt() }.maxOrNull() ?: 0) }
                 if (count != null) {
                     val (studio, episodes) = count
@@ -104,12 +110,14 @@ class EpisodeNotifier(
         }
         // Titles that left «Смотрю» are forgotten; the bell keeps the last 50 notices.
         val keys = watching.map { it.key }.toSet()
-        val notices = (added + state.notices).distinctBy { it.id }.take(50)
-        state = NotifierState(seen.filterKeys { it in keys }, notices, now)
+        val newNotices = added.distinctBy { it.id }.filterNot { notice -> state.notices.any { it.id == notice.id } }
+        val notices = (newNotices + state.notices).take(50)
+        state = NotifierState(seen.filterKeys { it in keys }, notices, if (lookupFailed) state.checkedAt else now)
         mutable.value = notices
         store.writeChecked(FILE, AppJson.encodeToString(NotifierState.serializer(), state))
-        added.forEach(post)
-        added
+        if (shouldPost()) newNotices.forEach(post)
+        if (lookupFailed) throw IllegalStateException("Не удалось проверить часть озвучек.")
+        newNotices
     }
 
     /** The bell was opened: everything shown counts as read. */

@@ -265,6 +265,8 @@ class Achievements(
         val state = _state.value
         val profileName = lib.profile.name.trim().replace(Regex("\\s+"), " ")
         val entries = lib.entries.values
+        val watchSeconds = lib.totalWatchSeconds.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+        val completedTitles = entries.count { it.hasVerifiedCompletion }
         val verifiedDays = entries.flatMap { it.viewing.values }.mapNotNull { it.completedAt }
             .groupingBy { localDayIndex(it) }.eachCount()
         val unlocked = state.unlocked.toMutableMap()
@@ -278,7 +280,7 @@ class Achievements(
                 "anime_season_completed", "anime_release_completed" ->
                     if (lib.entries["s${t.animeId}"]?.hasVerifiedCompletion == true) 1 else 0
                 "anime_episodes_watched" -> lib.entries["s${t.animeId}"]?.verifiedEpisodes ?: 0
-                "titles_completed" -> entries.count { it.hasVerifiedCompletion }
+                "titles_completed" -> completedTitles
                 "favorite_titles_added" -> set("favorites_ever").size
                 "favorite_titles_current" -> entries.count { it.favorite }
                 "planned_titles_current" -> entries.count { it.status == ListStatus.Planned }
@@ -295,7 +297,7 @@ class Achievements(
                 "secret_genre_selected" -> if (t.value in set("secret_genres")) 1 else 0
                 "secret_search" -> if (t.value in set("secret_searches")) 1 else 0
                 "legacy_account" -> if (set("legacy_account").isNotEmpty()) 1 else 0
-                "watch_seconds" -> lib.totalWatchSeconds.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+                "watch_seconds" -> watchSeconds
                 // Older builds counted download IDs (one per quality); their progress is kept, never added to.
                 "episode_downloads_completed" -> maxOf(set("downloaded_episodes").size, set("downloads_completed").size,
                     (state.counters["episode_downloads_completed"] ?: 0).toInt())

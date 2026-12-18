@@ -1,0 +1,7 @@
+# Index the application and its tests. The paused server and separate promo project have their own scope.
+server/
+animix-promo-remotion/
+design/
+scripts/
+graphify-out/
+**/build/

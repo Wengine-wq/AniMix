@@ -19,6 +19,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.io.buffered
@@ -180,10 +181,23 @@ class HlsDownload(
         }
         val assembling = "$id.assembling.mp4"
         files.delete(assembling)
-        assembler.assemble(files.absolute("work/$id/index.m3u8"), files.absolute(assembling), plan.durationMs) {
-            progress((it * 1000).toInt(), 1000, downloaded, true)
+        try {
+            // Some releases cannot be remuxed by the platform. Keep the complete local playlist
+            // playable when export fails or takes too long, without downloading it again.
+            withTimeout((plan.durationMs / 4 + 30_000).coerceIn(30_000, 120_000)) {
+                assembler.assemble(files.absolute("work/$id/index.m3u8"), files.absolute(assembling), plan.durationMs) {
+                    progress((it * 1000).toInt(), 1000, downloaded, true)
+                }
+            }
+            check(files.size(assembling) > 0) { "Собранный файл пуст." }
+        } catch (error: Exception) {
+            currentCoroutineContext().ensureActive()
+            if (error is kotlinx.coroutines.CancellationException && error !is kotlinx.coroutines.TimeoutCancellationException) throw error
+            files.delete(assembling)
+            files.mkdir("media")
+            files.move("work/$id", "media/$id")
+            return@withContext "media/$id/index.m3u8"
         }
-        check(files.size(assembling) > 0) { "Собранный файл пуст." }
         files.move(assembling, output)
         files.deleteTree("work/$id")
         output

@@ -15,7 +15,7 @@ import kotlin.random.Random
 import kotlin.test.*
 
 class HistoricalAchievementsTest {
-    private fun store() = DiskStore("build/test-history-${Random.nextInt(1_000_000)}")
+    private fun store() = DiskStore("build/test-history-${Random.nextLong()}")
     private fun anime(id: Int = 16498, episodes: Int = 12) = Anime.placeholder(id).copy(title = "Тайтл $id", episodes = episodes)
     private fun List<AchievementProgress>.award(id: String) = first { it.achievement.id == id }
     private fun Library.complete(title: Anime, episodes: IntRange = 1..title.episodes) {

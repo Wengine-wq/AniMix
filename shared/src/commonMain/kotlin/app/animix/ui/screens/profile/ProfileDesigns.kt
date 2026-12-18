@@ -48,8 +48,8 @@ enum class ProfileDesign(val id: String, val label: String, val description: Str
     Neon("neon", "Неон", "Ретро-солнце и светящаяся сетка"),
 }
 
-const val DesignLevel = 10
-const val FrameLevel = 20
+const val DesignLevel = 5
+const val FrameLevel = 9
 
 /** How tall the design behind the top of a profile page is: the header, the banner, the name and «О себе». */
 val ProfileDesignHeight = 460.dp

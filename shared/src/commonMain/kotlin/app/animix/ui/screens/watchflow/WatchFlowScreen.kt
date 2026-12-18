@@ -64,6 +64,9 @@ private fun FlowPlannerScreen(graph: AppGraph, navigator: Navigator, padding: Pa
     val library by graph.library.state.collectAsState()
     val downloads by graph.downloads.state.collectAsState()
     val settings by graph.settings.state.collectAsState()
+    LaunchedEffect(settings.playbackSpeed, state.options.speed) {
+        if (state.options.speed != settings.playbackSpeed) graph.watchFlow.speed(settings.playbackSpeed)
+    }
     // Any catalog title can join the queue: searched ones come first, then «Смотрю», «Отложено» and downloads.
     var searched by remember { mutableStateOf<List<Anime>>(emptyList()) }
     val choices = remember(library.entries, downloads, opened, searched) {
@@ -125,7 +128,7 @@ private fun FlowPlannerScreen(graph: AppGraph, navigator: Navigator, padding: Pa
         val toKey = (to.key as? String)?.takeIf { it.startsWith("queue:") }?.removePrefix("queue:")
         if (!busy && fromKey != null && toKey != null) graph.watchFlow.moveTo(fromKey, toKey)
     }
-    if (optionsOpen) AniMixSheet({ optionsOpen = false }, title = "Параметры сессии", subtitle = "Действуют только в Watch flow") {
+    if (optionsOpen) AniMixSheet({ optionsOpen = false }, title = "Параметры сессии", subtitle = "Действуют только в этой сессии") {
         ToggleRow("Пропускать опенинги", state.options.skipOpenings,
             { graph.watchFlow.options(state.options.copy(skipOpenings = it)) }, AniMixIcons.SkipAhead, enabled = !busy)
         ToggleRow("Пропускать эндинги", state.options.skipEndings,
@@ -143,11 +146,11 @@ private fun FlowPlannerScreen(graph: AppGraph, navigator: Navigator, padding: Pa
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Column {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.weight(1f)) { PageHeader("Watch flow", { navigator.back() }) }
+                        Box(Modifier.weight(1f)) { PageHeader("Сессия просмотра", { navigator.back() }) }
                         IconCircle(AniMixIcons.Sliders, { optionsOpen = true }, contentDescription = "Параметры сессии")
                     }
                     Spacer(Modifier.height(8.dp))
-                    Txt("Выберите время и серии — проверите очередь перед запуском.", AniMixTheme.type.caption)
+                    Txt("Задайте лимит времени. AniMix подберёт серии по порядку, а вы сможете изменить очередь перед запуском.", AniMixTheme.type.caption)
                     Spacer(Modifier.height(16.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Chip("Подбор", editing, { if (!busy) editing = true })
@@ -292,6 +295,7 @@ private fun FlowPlanSummary(state: FlowState) {
         while (isActive) { delay(60_000L - nowMillis().mod(60_000L)); value = nowMillis() }
     }
     Txt("${state.queue.size} ${episodesWord(state.queue.size)} · $approximate${flowLength(duration)}", AniMixTheme.type.heading)
+    Txt("Скорость ${app.animix.ui.player.speedLabel(state.options.speed)}", AniMixTheme.type.caption)
     Spacer(Modifier.height(6.dp))
     val finish = now + minOf(duration, state.options.limitMs)
     Txt("${if (approximate.isNotEmpty()) "Около" else "Завершим в"} ${flowFinishLabel(finish)}", AniMixTheme.type.bodyStrong,
@@ -310,7 +314,7 @@ private fun FlowTimeline(queue: List<FlowEpisode>, options: FlowOptions) {
         drawRect(colors.outline)
         var left = 0f
         queue.forEachIndexed { index, item ->
-            val width = size.width * flowDuration(item, options).toFloat() / options.limitMs
+            val width = (size.width * flowDuration(item, options).toFloat() / options.limitMs).coerceIn(0f, (size.width - left).coerceAtLeast(0f))
             drawRect(colors.accent.copy(alpha = if (index % 2 == 0) 1f else 0.55f), Offset(left, 0f), Size((width - 2.dp.toPx()).coerceAtLeast(0f), size.height))
             left += width
         }
@@ -360,7 +364,7 @@ private fun FlowSessionScreen(graph: AppGraph, navigator: Navigator, padding: Pa
     var fullscreen by rememberSaveable { mutableStateOf(false) }
     DisposableEffect(Unit) { onDispose { graph.watchFlow.pause() } }
     FlowColumn(padding) {
-        PageHeader("Watch flow", { navigator.back() })
+        PageHeader("Сессия просмотра", { navigator.back() })
         Spacer(Modifier.height(16.dp))
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Txt("Осталось ${flowCountdown(state.remainingMs)}", AniMixTheme.type.heading, modifier = Modifier.weight(1f))
@@ -381,7 +385,7 @@ private fun FlowSessionScreen(graph: AppGraph, navigator: Navigator, padding: Pa
                     settings.copy(skipOpenings = state.options.skipOpenings, skipEndings = state.options.skipEndings,
                         autoNextAsked = true, autoNextEpisode = false),
                     title = "${item.anime.title} · Серия ${item.episode.number}",
-                    subtitle = "Watch flow · ${item.studio} · осталось ${flowCountdown(state.remainingMs)}",
+                    subtitle = "Сессия просмотра · ${item.studio} · осталось ${flowCountdown(state.remainingMs)}",
                     skips = { duration ->
                         val fetched = graph.skips.plan(item.anime, item.episode, duration)
                         flowSkipPlan(item.copy(episode = item.episode.copy(opening = fetched.opening, ending = fetched.ending)),
@@ -411,7 +415,7 @@ private fun FlowSessionScreen(graph: AppGraph, navigator: Navigator, padding: Pa
                     fullscreen = fullscreen, onFullscreenChange = { fullscreen = it },
                     onFillScreenChange = { value -> graph.settings.update { it.copy(fillScreen = value) } },
                     onAmbientGlowChange = { value -> graph.settings.update { it.copy(ambientGlow = value) } },
-                onSpeedChange = { value -> graph.settings.update { it.copy(playbackSpeed = value) } },
+                onSpeedChange = { value -> graph.watchFlow.speed(value); graph.settings.update { it.copy(playbackSpeed = value) } },
                     maxStartQuality = graph.connection.playbackCap(),
                     onApproachingEnd = {
                         val next = state.queue.getOrNull(state.index + 1)
@@ -444,7 +448,7 @@ private fun FlowSessionScreen(graph: AppGraph, navigator: Navigator, padding: Pa
 @Composable
 private fun FlowFinishedScreen(graph: AppGraph, navigator: Navigator, padding: PaddingValues, state: FlowState) {
     FlowColumn(padding) {
-        PageHeader("Watch flow", { navigator.back() })
+        PageHeader("Сессия просмотра", { navigator.back() })
         Spacer(Modifier.height(32.dp))
         if (state.finish == FlowFinish.QueueCompleted) {
             AniMixMascot(Modifier.size(width = 136.dp, height = 176.dp).align(Alignment.CenterHorizontally), pose = MascotPose.Happy)

@@ -30,7 +30,7 @@ actual object SystemNotifications {
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         val pending = PendingIntent.getActivity(context, notice.id.hashCode(), open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val (title, text) = notice.text()
-        val icon = context.applicationInfo.icon
+        val icon = app.animix.shared.R.drawable.ic_episode_notification
         runCatching {
             NotificationManagerCompat.from(context).notify(notice.id.hashCode(), NotificationCompat.Builder(context, CHANNEL)
                 .setSmallIcon(icon).setContentTitle(title).setContentText(text)

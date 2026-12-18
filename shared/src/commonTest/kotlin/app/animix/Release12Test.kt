@@ -22,9 +22,32 @@ import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import kotlin.test.assertFailsWith
 
 class Release12Test {
     private val ongoing = Anime.placeholder(59000).copy(title = "Онгоинг", episodes = 12, episodesAired = 4, status = AnimeStatus.Ongoing)
+
+    @Test fun failedChecksRetryAndOpenAppKeepsNoticesInTheBell() = runTest {
+        val store = DiskStore("build/test-notify-retry-${Random.nextInt(1_000_000)}")
+        val library = Library(store, backgroundScope).apply { load(); setStatus(ongoing, ListStatus.Watching) }
+        val settings = AppSettings(store, backgroundScope).apply { load() }
+        var fail = true; var aired = 4; var visible = true
+        val posted = mutableListOf<EpisodeNotice>()
+        val notifier = EpisodeNotifier(store, library, settings,
+            cards = { if (fail) error("offline"); listOf(ongoing.copy(episodesAired = aired)) },
+            source = { WatchSource(1, "x", emptyList()) }, post = { posted += it }, shouldPost = { !visible })
+        assertFailsWith<IllegalStateException> { notifier.check() }
+        fail = false
+        assertTrue(notifier.check().isEmpty())
+        aired = 5
+        assertEquals(5, notifier.check(0).single().episode)
+        assertTrue(posted.isEmpty())
+        assertEquals(5, notifier.notices.value.single().episode)
+        visible = false; aired = 6
+        notifier.check(0)
+        assertEquals(listOf(6), posted.map { it.episode })
+        store.clear()
+    }
 
     @Test
     fun firstCheckRemembersThenNewEpisodesAndDubbingNotify() = runTest {

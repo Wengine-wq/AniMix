@@ -6,6 +6,8 @@ local.properties
 *.iml
 .DS_Store
 captures/
+# Local Graphify index and cache.
+graphify-out/
 # Design sources live next to the project but stay out of git.
 /*.psd
 /*.jpg

@@ -25,6 +25,17 @@ import app.animix.ui.navigation.*
 import app.animix.ui.screens.profile.ScreenColumn
 import app.animix.ui.theme.AniMixTheme
 
+/** AniPulse is temporarily unavailable, including for previously opened routes. */
+@Composable
+fun PulseUnavailable(navigator: Navigator, padding: PaddingValues) {
+    ScreenColumn(padding) {
+        PageHeader("AniPulse", { navigator.back() }, Modifier.padding(top = 12.dp))
+        Spacer(Modifier.height(20.dp))
+        Txt("Раздел временно на паузе", AniMixTheme.type.heading)
+        Txt("Мы дорабатываем еженедельные выпуски.", AniMixTheme.type.caption, modifier = Modifier.padding(top = 8.dp))
+    }
+}
+
 /** The quiet entry on the home screen: the week in one line, one tap to the digest. */
 @Composable
 fun PulseEntry(graph: AppGraph, onRead: () -> Unit) {

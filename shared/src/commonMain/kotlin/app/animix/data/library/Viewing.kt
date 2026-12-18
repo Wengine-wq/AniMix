@@ -167,9 +167,12 @@ fun LibraryData.xpSources(earnedAchievements: Int): XpSources = XpSources(
 /** Unique minutes + unique episode completions + days in a row + permanent awards; seeking/replays add no XP. */
 fun LibraryData.level(earnedAchievements: Int): ProfileLevel {
     val xp = xpSources(earnedAchievements).total
-    // 150 XP to level 2, then 250, 350, … (+100 per level). XP is derived, so changing the curve
-    // recomputes every earlier level from the same confirmed playback and awards.
-    fun threshold(level: Int): Long { val n = level.toLong() - 1; return n * 150 + n * (n - 1) * 50 }
+    // Level costs rise from 150 to 550 XP, then stay at 550 to keep later rewards reachable.
+    fun threshold(level: Int): Long {
+        val n = level.toLong() - 1
+        val rising = minOf(n, 5)
+        return rising * 150 + rising * (rising - 1) * 50 + (n - rising) * 550
+    }
     var low = 1
     var high = 2
     while (threshold(high) <= xp && high < 1_000_000) high *= 2

@@ -75,10 +75,6 @@ sealed interface Route {
         override val key get() = "achievements"
     }
 
-    data object Lists : Route {
-        override val key get() = "lists"
-    }
-
     data class SettingsSection(val id: String) : Route {
         override val key get() = "settings:$id"
     }

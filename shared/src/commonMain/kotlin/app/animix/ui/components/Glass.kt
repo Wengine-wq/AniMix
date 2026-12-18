@@ -43,6 +43,15 @@ import dev.chrisbanes.haze.glass.RefractionProfile
 import dev.chrisbanes.haze.glass.hazeGlass
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.IntSize
+import com.skydoves.cloudy.LiquidGlassGlow
+import com.skydoves.cloudy.LiquidGlassLight
+import com.skydoves.cloudy.liquidGlass
 import androidx.compose.ui.Alignment
 
 /** The backdrop that glass surfaces blur. Screens draw into it; bars and overlays read from it. */
@@ -64,15 +73,20 @@ val LocalHaze = staticCompositionLocalOf<HazeState?> { null }
 @OptIn(ExperimentalHazeApi::class)
 @Composable
 fun Modifier.glass(shape: Shape, tint: Float = 0.62f, radius: Dp = 28.dp, backdrop: Boolean = true, source: HazeState? = null,
-    lens: Boolean = false): Modifier {
+    lens: Boolean = false, interaction: MutableInteractionSource? = null): Modifier {
     val colors = AniMixTheme.colors
     if (LocalUiPerformance.current.batterySaver) return clip(shape).background(colors.surface).rim(shape, accent = false)
     // Controls inside the scrolling content can't blur the layer they belong to; they use a translucent fill.
     val haze = (source ?: LocalHaze.current).takeIf { backdrop }
     val base = softShadow(shape).clip(shape)
     if (lens && haze != null && shape is RoundedCornerShape && LocalUiPerformance.current.liquid && app.animix.core.Platform.refractiveGlass) {
-        val style = remember(colors, shape, tint, radius) { lensStyle(colors, shape, tint, radius) }
-        return base.hazeGlass(HazeInput.Sources(haze), style, performanceMode = dev.chrisbanes.haze.HazePerformanceMode.Quality).rim(shape, accent = false)
+        val interactive = interaction != null && LocalUiPerformance.current.animations
+        val style = remember(colors, shape, tint, radius, interactive) { lensStyle(colors, shape, tint, radius, interactive) }
+        return base.hazeGlass(
+            HazeInput.Sources(haze), style,
+            performanceMode = dev.chrisbanes.haze.HazePerformanceMode.Balanced,
+            interactionSource = interaction.takeIf { interactive },
+        ).rim(shape, accent = false)
     }
     val surface = if (haze != null) {
         base.hazeBlur(
@@ -87,7 +101,42 @@ fun Modifier.glass(shape: Shape, tint: Float = 0.62f, radius: Dp = 28.dp, backdr
     } else {
         base.background(colors.surfaceGlass)
     }
-    return surface.liquidSheen().rim(shape, accent = false)
+    return surface.liquidSheen(0.25f).rim(shape, accent = false)
+}
+
+/** The floating navigation pill uses a Cloudy lens over the same themed backdrop as other glass. */
+@Composable
+fun Modifier.navigationGlass(tint: Float = 0.7f, radius: Dp = 28.dp): Modifier {
+    val shape = AniMixTheme.shapes.pill
+    val haze = LocalHaze.current
+    val performance = LocalUiPerformance.current
+    if (haze == null || !performance.liquid || !app.animix.core.Platform.refractiveGlass) {
+        return glass(shape, tint = tint, radius = radius, lens = true)
+    }
+    val colors = AniMixTheme.colors
+    var size by remember { mutableStateOf(IntSize.Zero) }
+    val cloudyLight = remember { LiquidGlassLight(DefaultGlassLight) }
+    val lens = if (size.width > 0 && size.height > 0) {
+        Modifier.liquidGlass(
+            lensCenter = Offset(size.width / 2f, size.height / 2f),
+            lensSize = Size(size.width.toFloat(), size.height.toFloat()),
+            cornerRadius = size.height / 2f,
+            refraction = 0.18f,
+            curve = 0.25f,
+            dispersion = 0.015f,
+            light = cloudyLight,
+            glow = LiquidGlassGlow(intensity = 0.22f, sharpness = 0.4f),
+        )
+    } else Modifier
+    return softShadow(shape).clip(shape).onSizeChanged { size = it }.then(lens).hazeBlur(
+        input = HazeInput.Sources(haze),
+        style = HazeBlurStyle {
+            blurRadius(radius * 0.4f)
+            backgroundColor(colors.background)
+            noiseFactor(0.04f)
+            colorEffects(listOf(HazeColorEffect.tint(colors.surface.copy(alpha = tint))))
+        },
+    ).rim(shape, accent = false)
 }
 
 /**
@@ -95,15 +144,15 @@ fun Modifier.glass(shape: Shape, tint: Float = 0.62f, radius: Dp = 28.dp, backdr
  * own theme: the library's defaults follow the system theme, which AniMix themes do not.
  */
 @OptIn(ExperimentalHazeApi::class)
-private fun lensStyle(colors: app.animix.ui.theme.AniMixColors, shape: RoundedCornerShape, tint: Float, radius: Dp): GlassStyle = GlassStyle {
+private fun lensStyle(colors: app.animix.ui.theme.AniMixColors, shape: RoundedCornerShape, tint: Float, radius: Dp, interactive: Boolean): GlassStyle = GlassStyle {
     shape(shape)
     optics(GlassOptics(
-        refractionStrength = 1f,
-        refractionHeightFraction = 0.22f,
-        refractionDisplacement = 52.dp,
+        refractionStrength = 0.8f,
+        refractionHeightFraction = 0.18f,
+        refractionDisplacement = 44.dp,
         depth = OpticalSizeValue.Fixed(1f),
         // Less blur than frosted glass: the bend at the edge has to stay readable as a bend.
-        blurRadius = OpticalSizeValue.Fixed(radius * 0.36f),
+        blurRadius = OpticalSizeValue.Fixed(radius * 0.4f),
         refractionDetailIntensity = 0.3f,
         refractionProfile = RefractionProfile.Edge(22.dp),
     ))
@@ -117,6 +166,15 @@ private fun lensStyle(colors: app.animix.ui.theme.AniMixColors, shape: RoundedCo
     whitePoint(if (colors.isDark) -0.12f else 0.3f)
     chromaMultiplier(if (colors.isDark) 1.15f else 1.3f)
     chromaticAberrationStrength(0.03f)
+    if (interactive) {
+        hovered { lightingIntensity(0.35f) }
+        focused { lightingIntensity(0.35f) }
+        pressed {
+            lightingIntensity(1f)
+            refractionMultiplier(1.08f)
+            whitePointDelta(0.04f)
+        }
+    }
 }
 
 /**

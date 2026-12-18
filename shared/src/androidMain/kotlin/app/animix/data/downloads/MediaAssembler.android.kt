@@ -16,13 +16,24 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CancellationException
 
 actual fun createMediaAssembler(): MediaAssembler = AndroidMediaAssembler()
 internal actual fun localMediaUri(path: String): String = Uri.fromFile(File(path)).toString()
 
 @androidx.annotation.OptIn(UnstableApi::class)
 private class AndroidMediaAssembler : MediaAssembler {
-    override suspend fun assemble(playlistPath: String, outputPath: String, durationMs: Long, onProgress: (Float) -> Unit) = withContext(Dispatchers.Main.immediate) {
+    override suspend fun assemble(playlistPath: String, outputPath: String, durationMs: Long, onProgress: (Float) -> Unit) {
+        val copied = withContext(Dispatchers.IO) {
+            try { remuxTransportStreams(File(playlistPath), File(outputPath), onProgress) }
+            catch (cancel: CancellationException) { File(outputPath).delete(); throw cancel }
+            catch (_: Exception) { File(outputPath).delete(); false }
+        }
+        if (copied) { onProgress(1f); return }
+        export(playlistPath, outputPath, onProgress)
+    }
+
+    private suspend fun export(playlistPath: String, outputPath: String, onProgress: (Float) -> Unit) = withContext(Dispatchers.Main.immediate) {
         val finished = CompletableDeferred<Unit>()
         val transformer = Transformer.Builder(AndroidPlatform.context).addListener(object : Transformer.Listener {
             override fun onCompleted(composition: Composition, exportResult: ExportResult) { finished.complete(Unit) }

@@ -182,8 +182,6 @@ fun HomeScreen(graph: AppGraph, navigator: Navigator, contentPadding: PaddingVal
         if (!reviewSeen) item(key = "year-review") { Appear("year-review", 1, ShownShelves) {
             YearReviewCard(library, review) { year -> navigator.push(Route.YearInReview(year)) }
         } }
-        // What one was watching comes first after the chips; then «Итоги года» and AniPulse.
-        item(key = "anipulse") { Appear("anipulse", 2, ShownShelves) { app.animix.ui.screens.pulse.PulseEntry(graph) { navigator.push(Route.Pulse) } } }
         if (picksOn) item(key = "recommendations") { Appear("recommendations", 3, ShownShelves) {
             LoadingShelf("Подобрано для вас", picksState, open, personal::refresh, onMore = { navigator.push(Route.Collections) }, captions = pickReasons)
         } }

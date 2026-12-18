@@ -27,6 +27,36 @@ class HlsDownloadTest {
     }
     private fun stream(path: String = "index.m3u8") = ResolvedStream(mapOf("720p" to "https://cdn.test/$path"), mapOf("Referer" to "https://player.test/", "User-Agent" to "AniMixTest"))
 
+    @Test fun directRemuxAcceptsOnlySimpleTransportStreams() {
+        val playlist = "#EXTM3U\n#EXTINF:2.5,\nresource-000000.ts\n#EXTINF:3,\nresource-000001.ts\n#EXT-X-ENDLIST"
+        assertEquals(listOf(TsSegment("resource-000000.ts", 2_500_000), TsSegment("resource-000001.ts", 3_000_000)), tsSegments(playlist))
+        for (extra in listOf("#EXT-X-KEY:METHOD=AES-128", "#EXT-X-MAP:URI=\"init.mp4\"", "#EXT-X-BYTERANGE:20@0", "#EXT-X-DISCONTINUITY")) {
+            assertNull(tsSegments(playlist.replace("#EXTINF:2.5", "$extra\n#EXTINF:2.5")))
+        }
+        assertNull(tsSegments(playlist.replace("resource-000000.ts", "https://example.test/a.ts")))
+    }
+
+    @Test fun failedAssemblyKeepsLocalPlaylistAndParts() = runTest {
+        val files = files()
+        val http = client { request ->
+            if (request.url.encodedPath.endsWith(".m3u8")) respond("#EXTM3U\n#EXTINF:3,\na.ts\n#EXT-X-ENDLIST")
+            else respond("segment")
+        }
+        val broken = object : MediaAssembler {
+            override suspend fun assemble(playlistPath: String, outputPath: String, durationMs: Long, onProgress: (Float) -> Unit) {
+                files.write("job.assembling.mp4", "partial")
+                error("export failed")
+            }
+        }
+        try {
+            val result = HlsDownload(http, files, broken).download(stream(), "job", "720p") { _, _, _, _ -> }
+            assertEquals("media/job/index.m3u8", result)
+            assertTrue("resource-000000.ts" in files.read(result)!!)
+            assertEquals("segment", files.read("media/job/resource-000000.ts"))
+            assertFalse(files.exists("job.assembling.mp4"))
+        } finally { http.close(); clean(files) }
+    }
+
     @Test fun rewritePreservesByteRangesAndDeduplicatesKeysMapsAndMedia() {
         val resources = mutableListOf<HlsResource>()
         val (body, duration) = HlsManifest.rewriteMedia("""

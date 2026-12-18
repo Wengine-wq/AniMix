@@ -31,6 +31,12 @@ data class Dubbing(
     val key: String get() = "${player.lowercase()}|${studio.lowercase()}"
 }
 
+/** Find an in-app option for the same episode without changing the episode number. */
+internal fun List<Dubbing>.playableAlternativeFor(selected: Dubbing?, episode: Episode?): Dubbing? {
+    if (selected == null || selected.isKodik || episode == null) return null
+    return firstOrNull { it.isKodik && it.episodes.any { candidate -> candidate.number == episode.number } }
+}
+
 /** Where an anime can be watched, resolved from YummyAnime. */
 @Serializable
 data class WatchSource(

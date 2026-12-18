@@ -7,9 +7,8 @@ expect fun isNetworkMetered(): Boolean
 
 /**
  * «Умное соединение»: how hard the app may use the network right now.
- * With it on, the next episode is resolved ahead and downloads fetch several parts at once;
- * with «Экономия трафика» on a metered network, playback starts at 720p at most and downloads
- * use fewer parallel connections.
+ * Smart connection prefetches the next episode. Downloads use available connections independently.
+ * Traffic saving on a metered network limits parallel downloads and starts playback at 720p at most.
  */
 class ConnectionPolicy(private val settings: AppSettings) {
     private val smart: Boolean get() = settings.state.value.smartConnection
@@ -20,13 +19,17 @@ class ConnectionPolicy(private val settings: AppSettings) {
     /** Resolve the next episode while the current one plays, so it starts at once. */
     val prefetch: Boolean get() = smart && !settings.state.value.batterySaver
 
-    fun downloadParallelism(): Int = when {
-        settings.state.value.batterySaver -> 1
-        !smart -> 1
-        savingTraffic -> 2
-        else -> 4
-    }
+    fun downloadParallelism(): Int = downloadParallelism(settings.state.value.batterySaver, savingTraffic)
+
+    fun concurrentDownloads(): Int = if (settings.state.value.batterySaver || savingTraffic) 1 else 2
 
     /** Highest playback quality to start with, in lines; null when there is no limit. */
     fun playbackCap(): Int? = if (savingTraffic) 720 else null
+}
+
+/** Wi-Fi and unrestricted mobile data can fetch four independent parts at once. */
+internal fun downloadParallelism(batterySaver: Boolean, savingTraffic: Boolean): Int = when {
+    batterySaver -> 1
+    savingTraffic -> 2
+    else -> 4
 }

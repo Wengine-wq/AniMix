@@ -56,7 +56,7 @@ val prepareWindowsVlc = tasks.register<PrepareWindowsVlc>("prepareWindowsVlc") {
 }
 tasks.matching { it.name in setOf("run", "prepareAppResources", "createDistributable") }.configureEach { dependsOn(prepareWindowsVlc) }
 tasks.withType<JavaExec>().configureEach {
-    dependsOn(prepareWindowsVlc)
+    if (name !in setOf("glassPreview", "reviewPreview")) dependsOn(prepareWindowsVlc)
     systemProperty("animix.vlc.dir", layout.buildDirectory.dir("native-resources/windows/vlc").get().asFile.absolutePath)
 }
 
@@ -65,6 +65,27 @@ dependencies {
     implementation(compose.desktop.currentOs)
     implementation(libs.kotlinx.coroutines.swing)
     implementation(libs.jna.platform)
+    testImplementation(libs.haze.blur)
+    testImplementation(libs.compose.foundation)
+    testImplementation(libs.compose.material3)
+}
+
+tasks.register<JavaExec>("glassPreview") {
+    group = "verification"
+    description = "Renders the offline Haze and Cloudy glass comparison."
+    dependsOn(tasks.named("testClasses"))
+    classpath = sourceSets["test"].runtimeClasspath
+    mainClass.set("app.animix.desktop.GlassPreviewKt")
+    args(rootProject.layout.projectDirectory.file("design/previews/liquid-glass-comparison.png").asFile.absolutePath)
+}
+
+tasks.register<JavaExec>("reviewPreview") {
+    group = "verification"
+    description = "Renders the responsive year review and glass rims offline."
+    dependsOn(tasks.named("testClasses"))
+    classpath = sourceSets["test"].runtimeClasspath
+    mainClass.set("app.animix.desktop.ReviewPreviewKt")
+    args(rootProject.layout.projectDirectory.file("design/previews/horizon-renewal.png").asFile.absolutePath)
 }
 
 compose.desktop {
@@ -75,7 +96,7 @@ compose.desktop {
             modules("java.net.http", "jdk.unsupported")
             targetFormats(TargetFormat.Msi, TargetFormat.Exe)
             packageName = "AniMix"
-            packageVersion = "1.5.0"
+            packageVersion = "1.6.0"
             description = "AniMix New Horizons"
             vendor = "AniMix"
             windows {

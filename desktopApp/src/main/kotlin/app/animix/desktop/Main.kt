@@ -45,7 +45,10 @@ fun main(args: Array<String>) {
         val chosenIcon = settings.appIcon.at(level.level)
         val windowIcon = if (chosenIcon == app.animix.core.AppIcon.Classic) icon else app.animix.ui.components.appIconPainter(chosenIcon)
         Window(onCloseRequest = exit, state = state, title = "AniMix", icon = windowIcon) {
-            LaunchedEffect(state.isMinimized) { graph.social.setActive(!state.isMinimized) }
+            LaunchedEffect(state.isMinimized) {
+                graph.social.setActive(!state.isMinimized)
+                app.animix.data.notify.AppVisibility.setVisible(!state.isMinimized)
+            }
             val colors = themeColors(settings.themeMode.at(level.level), isSystemInDarkTheme())
             LaunchedEffect(colors) {
                 WindowsTitleBar.apply(window, colors.isDark, colors.background.toArgb(), colors.textPrimary.toArgb())

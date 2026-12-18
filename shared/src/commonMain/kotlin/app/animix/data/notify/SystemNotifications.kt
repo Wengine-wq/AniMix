@@ -1,5 +1,14 @@
 package app.animix.data.notify
 
+import kotlinx.coroutines.flow.MutableStateFlow
+
+/** False on a background-only process start. Set by the visible app window. */
+object AppVisibility {
+    private val state = MutableStateFlow(false)
+    val visible: Boolean get() = state.value
+    fun setVisible(visible: Boolean) { state.value = visible }
+}
+
 /** Shows a notice outside the app: an Android notification or a Windows toast from the tray. */
 expect object SystemNotifications {
     fun show(notice: EpisodeNotice)

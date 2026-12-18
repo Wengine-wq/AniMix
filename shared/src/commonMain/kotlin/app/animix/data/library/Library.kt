@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -44,8 +45,10 @@ data class LibraryEntry(
     val updatedAt: Long = 0,
     val viewing: Map<String, EpisodeViewing> = emptyMap(),
     val importedViewing: ImportedViewing? = null,
+    /** Includes cleared positions so an older device cannot restore them during sync. */
+    val positionUpdatedAt: Map<String, Long> = emptyMap(),
 ) {
-    val isEmpty: Boolean get() = status == null && !favorite && episodesWatched == 0 && score == null && episodePositions.isEmpty() && viewing.isEmpty() && importedViewing == null
+    val isEmpty: Boolean get() = status == null && !favorite && episodesWatched == 0 && score == null && episodePositions.isEmpty() && viewing.isEmpty() && importedViewing == null && positionUpdatedAt.isEmpty()
 }
 
 /** «Свои подборки»: a named list beyond the statuses, newest addition first. Synced with the library. */
@@ -166,7 +169,9 @@ class Library(private val store: DiskStore, private val scope: CoroutineScope) {
     fun toggleFavorite(anime: Anime) = change(anime) { it.copy(favorite = !it.favorite) }
 
     fun saveEpisodePosition(anime: Anime, episode: String, positionMs: Long) = change(anime) {
-        it.copy(episodePositions = if (positionMs <= 0) it.episodePositions - episode else it.episodePositions + (episode to positionMs))
+        val stamp = maxOf(nowMillis(), (it.positionUpdatedAt[episode] ?: 0) + 1)
+        it.copy(episodePositions = if (positionMs <= 0) it.episodePositions - episode else it.episodePositions + (episode to positionMs),
+            positionUpdatedAt = it.positionUpdatedAt + (episode to stamp))
     }
 
     fun setEpisodesWatched(anime: Anime, episodes: Int) = change(anime) {
@@ -191,7 +196,7 @@ class Library(private val store: DiskStore, private val scope: CoroutineScope) {
         // Confirmation dates feed day streaks and marathons; a moved device clock must not shift them.
         val now = app.animix.core.TrustedClock.now()
         val key = viewingKey(number)
-        _state.update { data ->
+        val snapshot = _state.updateAndGet { data ->
             val entry = data.entry(anime) ?: LibraryEntry(anime)
             val before = entry.viewing[key] ?: EpisodeViewing()
             var viewing = before.copy(durationMs = durationMs,
@@ -219,7 +224,7 @@ class Library(private val store: DiskStore, private val scope: CoroutineScope) {
                 watchDays = if (seconds > 0) data.watchDays + (day to ((data.watchDays[day] ?: 0) + seconds)) else data.watchDays,
                 usage = usage)
         }
-        save()
+        save(snapshot)
     }
 
     /** An opening or ending skipped in the player, and the seconds it saved, for «Итоги года». */
@@ -357,13 +362,13 @@ class Library(private val store: DiskStore, private val scope: CoroutineScope) {
 
     private fun change(anime: Anime, transform: (LibraryEntry) -> LibraryEntry) {
         if (anime.title.isBlank()) return
-        _state.update { data ->
+        val snapshot = _state.updateAndGet { data ->
             val current = data.entries[anime.key] ?: LibraryEntry(anime)
             // Keep the freshest copy of the anime so lists show current titles and posters.
             val updated = transform(current).copy(anime = anime.takeIf { it.title.isNotEmpty() } ?: current.anime, updatedAt = nowMillis())
             data.copy(entries = if (updated.isEmpty) data.entries - anime.key else data.entries + (anime.key to updated))
         }
-        save()
+        save(snapshot)
     }
 
     /** Refresh cached metadata without changing list state, rewards or the user's sort order. */
@@ -384,9 +389,9 @@ class Library(private val store: DiskStore, private val scope: CoroutineScope) {
         writeLock.withLock { persist() }
     }
 
-    private fun save() {
+    private fun save(snapshot: LibraryData = _state.value) {
         if (!loaded) return
-        onAchievementChange?.invoke(_state.value)
+        onAchievementChange?.invoke(snapshot)
         scope.launch {
             // Always write the latest state, so out-of-order launches can't save an older one.
             try {

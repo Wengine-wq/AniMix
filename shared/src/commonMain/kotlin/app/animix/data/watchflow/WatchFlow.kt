@@ -24,6 +24,7 @@ data class FlowOptions(
     val skipOpenings: Boolean = true,
     val skipEndings: Boolean = false,
     val autoNext: Boolean = true,
+    val speed: Float = 1f,
 ) {
     val limitMs: Long get() = minutes.coerceIn(1, 360) * 60_000L
 }
@@ -89,7 +90,7 @@ fun flowDuration(item: FlowEpisode, options: FlowOptions, positionMs: Long = ite
         excluded += (to - maxOf(from, previousEnd)).coerceAtLeast(0)
         previousEnd = maxOf(previousEnd, to)
     }
-    return (duration - start - excluded).coerceAtLeast(0)
+    return kotlin.math.ceil((duration - start - excluded).coerceAtLeast(0) / options.speed.coerceIn(0.5f, 2f).toDouble()).toLong()
 }
 
 /** Preserve episode order: fitting a session must not skip story episodes to pack the budget. */
@@ -128,7 +129,7 @@ class WatchFlow(
     private val writeLock = Mutex()
     private var startedMonotonic: Long? = null
     private var ticker: Job? = null
-    private data class Binding(val token: Any, val pause: () -> Unit)
+    private data class Binding(val token: Any, val pause: () -> Unit, val play: () -> Unit)
     private val binding = MutableStateFlow<Binding?>(null)
 
     suspend fun load() = loadLock.withLock {
@@ -141,6 +142,12 @@ class WatchFlow(
     fun options(options: FlowOptions) {
         if (state.value.active) return
         mutable.update { it.copy(options = options.copy(minutes = options.minutes.coerceIn(1, 360))) }
+        save()
+    }
+
+    /** A speed change in the player also changes the remaining time estimate. */
+    fun speed(value: Float) {
+        mutable.update { it.copy(options = it.options.copy(speed = value.coerceIn(0.5f, 2f))) }
         save()
     }
 
@@ -220,7 +227,11 @@ class WatchFlow(
     fun resume() {
         tick()
         if (state.value.phase != FlowPhase.Paused) return
-        if (state.value.awaitingNext) next() else mutable.update { if (it.phase == FlowPhase.Paused) it.copy(phase = FlowPhase.Running) else it }
+        if (state.value.awaitingNext) next() else {
+            mutable.update { if (it.phase == FlowPhase.Paused) it.copy(phase = FlowPhase.Running) else it }
+            val current = binding.value ?: return
+            scope.launch(playerDispatcher) { if (binding.value?.token === current.token && state.value.phase == FlowPhase.Running) runCatching(current.play) }
+        }
     }
 
     fun stop() { if (state.value.active) finish(FlowFinish.Stopped) }
@@ -266,7 +277,7 @@ class WatchFlow(
     /** The deadline can pause the decoder even when Compose has stopped drawing in the background. */
     fun bind(player: NativePlayer): () -> Unit {
         val token = Any()
-        binding.value = Binding(token, player::pause)
+        binding.value = Binding(token, player::pause, player::play)
         if (state.value.phase != FlowPhase.Running) pausePlayer()
         return { binding.update { if (it?.token === token) null else it } }
     }

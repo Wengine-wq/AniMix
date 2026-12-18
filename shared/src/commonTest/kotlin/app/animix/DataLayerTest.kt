@@ -7,11 +7,27 @@ import app.animix.data.yummy.YummySkip
 import app.animix.data.yummy.YummySkips
 import app.animix.data.yummy.YummyVideo
 import app.animix.data.yummy.YummyVideoData
+import app.animix.model.Dubbing
+import app.animix.model.Episode
+import app.animix.model.playableAlternativeFor
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 class DataLayerTest {
+
+    @Test
+    fun playableAlternativeKeepsTheSelectedEpisode() {
+        fun episode(number: String) = Episode(number, null, "", null, null, null)
+        val selected = Dubbing("Studio", "Aksor", listOf(episode("2")))
+        val otherEpisode = Dubbing("Other", "Kodik", listOf(episode("1")))
+        val matching = Dubbing("Matching", "Kodik", listOf(episode("2")))
+        val dubbings = listOf(selected, otherEpisode, matching)
+        assertEquals(matching, dubbings.playableAlternativeFor(selected, selected.episodes.first()))
+        assertEquals(null, dubbings.take(2).playableAlternativeFor(selected, selected.episodes.first()))
+        assertEquals(null, dubbings.playableAlternativeFor(matching, matching.episodes.first()))
+        assertEquals(null, dubbings.playableAlternativeFor(selected, null))
+    }
 
     @Test
     fun identicalTitlesMatchFully() {

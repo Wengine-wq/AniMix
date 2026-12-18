@@ -70,6 +70,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
+        app.animix.data.notify.AppVisibility.setVisible(false)
         val graph = (application as AniMixApplication).graph
         graph.social.setActive(false)
         // Horizon Link listens only while AniMix is in front; Android would stop it in the background anyway.
@@ -81,6 +82,7 @@ class MainActivity : ComponentActivity() {
     }
     override fun onStart() {
         super.onStart()
+        app.animix.data.notify.AppVisibility.setVisible(true)
         (application as AniMixApplication).graph.social.setActive(true)
         (application as AniMixApplication).graph.link.setActive(true)
     }

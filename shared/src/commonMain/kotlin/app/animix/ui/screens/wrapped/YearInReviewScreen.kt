@@ -71,7 +71,7 @@ import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.sqrt
 
-private enum class Slide { Intro, Time, Calendar, Count, Months, Title, Top, Genres, Habits, Ways, Marathon, Awards, Outro }
+enum class Slide { Intro, Time, Calendar, Count, Months, Title, Top, Discovery, Genres, Rhythm, Habits, Ways, Marathon, Awards, Outro }
 
 private val monthNames = listOf("январь", "февраль", "март", "апрель", "май", "июнь", "июль", "август", "сентябрь", "октябрь", "ноябрь", "декабрь")
 private val monthGenitive = listOf("января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря")
@@ -112,7 +112,9 @@ fun YearInReviewScreen(graph: AppGraph, navigator: Navigator, year: Int) {
                 Slide.Months -> review.bestMonth != null
                 Slide.Title -> review.topTitles.isNotEmpty()
                 Slide.Top -> review.titlesByTime.size >= 3
+                Slide.Discovery -> review.newTitles > 0
                 Slide.Genres -> review.topGenres.isNotEmpty()
+                Slide.Rhythm -> review.peakHour != null
                 Slide.Habits -> review.peakWeekday != null
                 Slide.Ways -> review.usage.onlineSeconds + review.usage.offlineSeconds > 0
                 Slide.Marathon -> review.marathon > 1 || review.longestStreak > 1 || review.usage.longestSessionSeconds >= 3600
@@ -185,17 +187,14 @@ fun YearInReviewScreen(graph: AppGraph, navigator: Navigator, year: Int) {
         }
         // The accent glow drifts with the slides, so moving on feels like moving through the year.
         val glowX by animateMotionFloat((index.toFloat() / slides.size.coerceAtLeast(1)).coerceIn(0f, 1f))
-        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
-            0f to colors.background.copy(alpha = 0.7f), 0.55f to colors.background.copy(alpha = 0.9f), 1f to colors.background,
-        )))
-        BoxWithConstraints(Modifier.fillMaxSize()) {
+        if (slide in setOf(Slide.Intro, Slide.Title, Slide.Outro)) BoxWithConstraints(Modifier.fillMaxSize()) {
             Box(Modifier.fillMaxSize().background(Brush.radialGradient(
                 listOf(colors.accent.copy(alpha = 0.22f), Color.Transparent),
                 center = Offset(constraints.maxWidth * (0.15f + glowX * 0.7f), constraints.maxHeight * 0.3f),
                 radius = constraints.maxWidth * 0.9f,
             )))
         }
-        ReviewAtmosphere(motion && foreground)
+        if (slide in setOf(Slide.Intro, Slide.Outro)) ReviewAtmosphere(motion && foreground)
         Txt("$year",AniMixTheme.type.display.copy(fontSize=AniMixTheme.type.display.fontSize*3.2f),
             color=colors.accent.copy(alpha=.06f),modifier=Modifier.align(Alignment.BottomEnd).padding(24.dp))
         Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 20.dp, vertical = 12.dp)) {
@@ -307,7 +306,7 @@ private fun CountUp(target: Int, suffix: String = "", order: Int = 1) {
 private fun Caption(text: String, order: Int) = Txt(text, AniMixTheme.type.body, color = AniMixTheme.colors.textSecondary, modifier = Modifier.appear(order))
 
 @Composable
-private fun SlideContent(slide: Slide, review: YearInReview, onRestart: () -> Unit, onClose: () -> Unit) {
+fun SlideContent(slide: Slide, review: YearInReview, onRestart: () -> Unit, onClose: () -> Unit) {
     val type = AniMixTheme.type
     val colors = AniMixTheme.colors
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical=24.dp)) {
@@ -334,25 +333,9 @@ private fun SlideContent(slide: Slide, review: YearInReview, onRestart: () -> Un
                 Spacer(Modifier.height(8.dp))
                 if (review.minutes >= 120) CountUp(review.minutes / 60, " ч") else CountUp(review.minutes, " мин")
                 Spacer(Modifier.height(20.dp))
-                val description: @Composable () -> Unit = {
-                    Column {
-                        review.persona?.let { Txt(it, type.title, modifier = Modifier.appear(3)) }
-                        review.peakHour?.let {
-                            Spacer(Modifier.height(6.dp))
-                            Caption("Чаще всего вы смотрите около ${it}:00.", 4)
-                        }
-                    }
-                }
-                BoxWithConstraints(Modifier.fillMaxWidth()) {
-                    if(maxWidth < 480.dp * LocalDensity.current.fontScale) {
-                        Column(verticalArrangement=Arrangement.spacedBy(20.dp)) {
-                            DayClock(review.usage.hours,Modifier.size(180.dp).appear(2))
-                            description()
-                        }
-                    }else Row(verticalAlignment=Alignment.CenterVertically) {
-                        DayClock(review.usage.hours,Modifier.size(180.dp).appear(2))
-                        Spacer(Modifier.width(18.dp));Box(Modifier.weight(1f)){description()}
-                    }
+                if (review.activeDays > 0) {
+                    Txt("${review.minutes / review.activeDays} мин", type.title, color = colors.accent, modifier = Modifier.appear(2))
+                    Caption("в среднем за день с просмотром", 3)
                 }
             }
             Slide.Calendar -> {
@@ -393,8 +376,7 @@ private fun SlideContent(slide: Slide, review: YearInReview, onRestart: () -> Un
                 Row(Modifier.fillMaxWidth().height(220.dp).appear(3), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.Bottom) {
                     review.minutesByMonth.forEachIndexed { i, minutes ->
                         Box(Modifier.weight(1f).fillMaxHeight((minutes.toFloat() / max * grow).coerceAtLeast(0.03f)).clip(AniMixTheme.shapes.small)
-                            .background(if (i + 1 == review.bestMonth) colors.accentGradient else Brush.verticalGradient(
-                                listOf(colors.accent.copy(alpha = if (minutes > 0) 0.4f else 0f), colors.outline))))
+                            .background(if (i + 1 == review.bestMonth) colors.accent else colors.accent.copy(alpha = if (minutes > 0) 0.3f else 0.05f)))
                     }
                 }
                 Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -447,7 +429,7 @@ private fun SlideContent(slide: Slide, review: YearInReview, onRestart: () -> Un
                                 Spacer(Modifier.height(6.dp))
                                 Box(Modifier.fillMaxWidth().height(6.dp).clip(AniMixTheme.shapes.pill).background(colors.outline)) {
                                     Box(Modifier.fillMaxHeight().fillMaxWidth((seconds.toFloat() / most * grow).coerceIn(0.04f, 1f))
-                                        .background(if (i == 0) colors.accentGradient else Brush.horizontalGradient(listOf(colors.accent.copy(alpha = 0.55f), colors.accent.copy(alpha = 0.35f)))))
+                                        .background(if (i == 0) colors.accent else colors.accent.copy(alpha = 0.45f)))
                                 }
                             }
                             Spacer(Modifier.width(12.dp))
@@ -456,12 +438,44 @@ private fun SlideContent(slide: Slide, review: YearInReview, onRestart: () -> Un
                     }
                 }
             }
+            Slide.Discovery -> {
+                Kicker("Новые знакомства")
+                Spacer(Modifier.height(8.dp))
+                CountUp(review.newTitles)
+                Txt(plural(review.newTitles, "новый тайтл", "новых тайтла", "новых тайтлов").substringAfter(' '), type.title, modifier = Modifier.appear(2))
+                Spacer(Modifier.height(20.dp))
+                val byMonth = (1..12).map { month -> review.usage.firstPlayed.values.count { dayToDate(it).month == month } }
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    byMonth.chunked(3).forEachIndexed { row, values ->
+                        Row(Modifier.fillMaxWidth().appear(3 + row), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            values.forEachIndexed { column, value ->
+                                val month = row * 3 + column
+                                Box(Modifier.weight(1f).height(48.dp).clip(AniMixTheme.shapes.medium)
+                                    .background(if (value > 0) colors.accent.copy(alpha = 0.18f) else colors.surfaceRaised), contentAlignment = Alignment.Center) {
+                                    Txt("${monthNames[month].take(3)} · $value", type.label)
+                                }
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                Caption("Первый просмотр каждого тайтла по месяцам.", 7)
+            }
             Slide.Genres -> {
                 Kicker("Любимые жанры")
                 Spacer(Modifier.height(10.dp))
                 Txt(review.topGenres.first().first, type.display, maxLines = 2, modifier = Modifier.appear(1))
                 Spacer(Modifier.height(20.dp))
                 GenreBubbles(review.topGenres, Modifier.fillMaxWidth().height(230.dp).appear(2))
+            }
+            Slide.Rhythm -> {
+                Kicker("Ваш ритм")
+                Spacer(Modifier.height(12.dp))
+                Txt(review.persona ?: "Время просмотра", type.display, modifier = Modifier.appear(1))
+                Spacer(Modifier.height(16.dp))
+                DayClock(review.usage.hours, Modifier.size(200.dp).align(Alignment.CenterHorizontally).appear(2))
+                Spacer(Modifier.height(12.dp))
+                Caption("Чаще всего вы смотрели около ${review.peakHour}:00.", 3)
             }
             Slide.Habits -> {
                 Kicker("Привычки")
@@ -473,7 +487,7 @@ private fun SlideContent(slide: Slide, review: YearInReview, onRestart: () -> Un
                     Spacer(Modifier.height(24.dp))
                     Row(Modifier.fillMaxWidth().appear(3).clip(AniMixTheme.shapes.large).background(colors.surfaceRaised.copy(alpha = 0.7f)).padding(16.dp),
                         verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.size(44.dp).clip(CircleShape).background(colors.accentGradient), contentAlignment = Alignment.Center) {
+                        Box(Modifier.size(44.dp).clip(CircleShape).background(colors.accent), contentAlignment = Alignment.Center) {
                             Icon(AniMixIcons.Mic, null, Modifier.size(20.dp), tint = colors.onAccent)
                         }
                         Spacer(Modifier.width(14.dp))
@@ -682,27 +696,23 @@ private fun EpisodeTiles(count: Int, modifier: Modifier, columns: Int = 12, size
 
 /** Genres as bubbles sized by how much they were watched. */
 @Composable
-private fun GenreBubbles(genres: List<Pair<String, Int>>, modifier: Modifier) {
+fun GenreBubbles(genres: List<Pair<String, Int>>, modifier: Modifier) {
     val colors = AniMixTheme.colors
-    val max = genres.first().second.coerceAtLeast(1)
+    val visible = genres.take(5)
     BoxWithConstraints(modifier) {
-        val width = maxWidth
-        // A fixed, pleasant arrangement for up to five bubbles; sizes follow the weights.
-        val spots = listOf(0.28f to 0.40f, 0.76f to 0.24f, 0.74f to 0.80f, 0.16f to 0.92f, 0.50f to 0.95f)
-        genres.take(5).forEachIndexed { i, (genre, weight) ->
-            val diameter = (width * (0.22f + 0.24f * sqrt(weight.toFloat() / max))).coerceAtMost(maxHeight)
-            val (x, y) = spots[i]
+        val bubbles = remember(maxWidth, maxHeight, visible) {
+            reviewBubbles(maxWidth.value, maxHeight.value, visible.map { it.second }, visible.hashCode())
+        }
+        visible.forEachIndexed { i, (genre, _) ->
+            val (x, y, diameter) = bubbles.getOrNull(i) ?: return@forEachIndexed
             Box(
-                // Kept inside the area, so no bubble is cut by the screen edge.
-                Modifier.offset(x = (width * x - diameter / 2).coerceIn(0.dp, (width - diameter).coerceAtLeast(0.dp)), y = (maxHeight * y - diameter / 2).coerceIn(0.dp, (maxHeight - diameter).coerceAtLeast(0.dp)))
-                    .size(diameter).appear(2 + i)
-                    .clip(CircleShape).background(if (i == 0) colors.accentGradient else Brush.linearGradient(
-                        listOf(colors.accent.copy(alpha = 0.32f - i * 0.04f), colors.accent.copy(alpha = 0.18f)))),
+                Modifier.offset(x = x.dp, y = y.dp).size(diameter.dp).appear(2 + i)
+                    .clip(CircleShape).background(if (i == 0) colors.accent else androidx.compose.ui.graphics.lerp(colors.surfaceRaised, colors.accent, 0.22f - i * 0.025f)),
                 contentAlignment = Alignment.Center,
             ) {
-                Txt(genre, if (i == 0) AniMixTheme.type.bodyStrong else AniMixTheme.type.label,
+                Txt(genre, if (i == 0) AniMixTheme.type.bodyStrong else AniMixTheme.type.label.copy(fontSize = AniMixTheme.type.label.fontSize * 0.9f),
                     color = if (i == 0) colors.onAccent else colors.textPrimary, maxLines = 2,
-                    align = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.padding(8.dp))
+                    align = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.padding(3.dp))
             }
         }
     }
@@ -717,7 +727,7 @@ private fun WeekBars(seconds: List<Int>, peak: Int, modifier: Modifier) {
         Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Bottom) {
             seconds.forEachIndexed { i, value ->
                 Box(Modifier.weight(1f).fillMaxHeight((value.toFloat() / max * grow).coerceAtLeast(0.04f)).clip(AniMixTheme.shapes.small)
-                    .background(if (i == peak) colors.accentGradient else Brush.verticalGradient(listOf(colors.accent.copy(alpha = 0.4f), colors.accent.copy(alpha = 0.2f)))))
+                    .background(if (i == peak) colors.accent else colors.accent.copy(alpha = 0.32f)))
             }
         }
         Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {

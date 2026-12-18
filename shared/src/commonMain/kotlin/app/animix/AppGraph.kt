@@ -50,8 +50,8 @@ class AppGraph {
         scope.launch {
             kotlinx.coroutines.delay(20_000)
             while (true) {
-                runCatching { notifier.check() }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
-                kotlinx.coroutines.delay(30 * 60_000L)
+                val checked = runCatching { notifier.check() }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }.isSuccess
+                kotlinx.coroutines.delay(if (checked) 30 * 60_000L else 2 * 60_000L)
             }
         }
     }
@@ -114,7 +114,8 @@ class AppGraph {
     /** «Уведомления»: new episodes of ongoing titles in «Смотрю», and in their chosen dubbing. */
     val notifier = app.animix.data.notify.EpisodeNotifier(DiskStore(Platform.dataDir), library, settings,
         cards = { ids -> shikimori.byIds(ids) }, source = { title -> yummy.watchSource(title, forceRefresh = true) },
-        post = app.animix.data.notify.SystemNotifications::show)
+        post = app.animix.data.notify.SystemNotifications::show,
+        shouldPost = { !app.animix.data.notify.AppVisibility.visible })
 
     /** «Подобрано для вас» from the local library. */
     val recommendations = app.animix.data.Recommendations(shikimori, anime)
@@ -123,7 +124,7 @@ class AppGraph {
     val kodik = KodikResolver(http)
     /** «Умное соединение» and «Экономия трафика». */
     val connection = app.animix.data.ConnectionPolicy(settings)
-    val downloads: DownloadManager = DownloadManager(scope, kodik, http, OfflineFiles("${Platform.dataDir}/downloads"), parallelism = { connection.downloadParallelism() }, onCompleted = { id ->
+    val downloads: DownloadManager = DownloadManager(scope, kodik, http, OfflineFiles("${Platform.dataDir}/downloads"), parallelism = { connection.downloadParallelism() }, concurrentDownloads = { connection.concurrentDownloads() }, onCompleted = { id ->
         downloads.state.value.firstOrNull { it.id == id }?.let { achievements.downloadCompleted(it.anime.key, it.episode.number) }
     })
 

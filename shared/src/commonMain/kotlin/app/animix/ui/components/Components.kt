@@ -146,7 +146,7 @@ fun CollapsedPageBar(title: String, onBack: (() -> Unit)?, shown: () -> Float, t
     val visible by androidx.compose.runtime.remember { androidx.compose.runtime.derivedStateOf { shown() > 0.01f } }
     if (!visible) return
     // Frosted over the page's own layer: rows passing under it blur instead of reading through the title.
-    Column(modifier.fillMaxWidth().graphicsLayer { alpha = shown().coerceIn(0f, 1f) }.frosted(source).liquidSheen(0.6f)) {
+    Column(modifier.fillMaxWidth().graphicsLayer { alpha = shown().coerceIn(0f, 1f) }.frosted(source).liquidSheen(0.2f)) {
         Spacer(Modifier.height(topInset))
         // A tab's own page has no way back: its name then starts at the page's 20 dp edge.
         Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = if (onBack != null) 12.dp else 20.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -525,7 +525,8 @@ fun IconCircle(
             .then(
                 when {
                     active -> Modifier.clip(CircleShape).background(colors.accentSoft).rim(CircleShape, accent = true)
-                    glass -> Modifier.glass(CircleShape, backdrop = glassSource != null, source = glassSource, radius = 18.dp, tint = 0.45f, lens = true)
+                    glass -> Modifier.glass(CircleShape, backdrop = glassSource != null, source = glassSource, radius = 18.dp,
+                        tint = 0.45f, lens = true, interaction = interaction.takeIf { enabled })
                     else -> Modifier.clip(CircleShape).background(colors.chip).liquidSheen().rim(CircleShape, accent = false)
                 },
             )
@@ -557,14 +558,15 @@ fun Modifier.rim(shape: Shape, accent: Boolean): Modifier {
             else Brush.verticalGradient(listOf(colors.rimHighlight, Color.Transparent))
         return border(1.dp, plain, shape)
     }
-    val (bright, faint) = if (accent) colors.accent.copy(alpha = 0.6f) to colors.accent.copy(alpha = 0.22f)
-        else colors.rimHighlight.copy(alpha = (colors.rimHighlight.alpha * if (colors.isDark) 2.6f else 1f).coerceAtMost(1f)) to
-            colors.rimHighlight.copy(alpha = colors.rimHighlight.alpha * if (colors.isDark) 1.1f else 0.7f)
+    val (bright, faint) = if (accent) colors.accent.copy(alpha = 0.78f) to colors.accent.copy(alpha = 0.25f)
+        else if (colors.isDark) Color.White.copy(alpha = 0.48f) to Color.White.copy(alpha = 0.16f)
+        else Color.White.copy(alpha = 0.98f) to colors.textPrimary.copy(alpha = 0.15f)
     // The specular edge follows LocalGlassLight: read while drawing, so a moving light only repaints.
     val light = LocalGlassLight.current
     return drawWithCache {
         val stroke = 1.dp.toPx()
-        val outline = shape.createOutline(androidx.compose.ui.geometry.Size(size.width - stroke, size.height - stroke), layoutDirection, this)
+        val outline = shape.createOutline(androidx.compose.ui.geometry.Size(
+            (size.width - stroke).coerceAtLeast(0f), (size.height - stroke).coerceAtLeast(0f)), layoutDirection, this)
         onDrawWithContent {
             drawContent()
             val direction = light.value
@@ -572,11 +574,12 @@ fun Modifier.rim(shape: Shape, accent: Boolean): Modifier {
             val reach = kotlin.math.abs(direction.x) * size.width / 2 + kotlin.math.abs(direction.y) * size.height / 2
             val center = androidx.compose.ui.geometry.Offset(size.width / 2, size.height / 2)
             val brush = Brush.linearGradient(
-                0f to bright, 0.22f to bright.copy(alpha = bright.alpha * 0.35f), 0.42f to Color.Transparent,
-                0.7f to Color.Transparent, 1f to faint,
+                0f to bright, 0.24f to bright.copy(alpha = bright.alpha * 0.55f),
+                0.52f to faint, 0.82f to faint, 1f to bright.copy(alpha = bright.alpha * 0.55f),
                 start = center + direction * reach, end = center - direction * reach,
             )
             translate(stroke / 2, stroke / 2) {
+                drawOutline(outline, faint, style = androidx.compose.ui.graphics.drawscope.Stroke(stroke))
                 drawOutline(outline, brush, style = androidx.compose.ui.graphics.drawscope.Stroke(stroke))
             }
         }
