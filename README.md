@@ -1,89 +1,118 @@
-# AniMix · New Horizons
+<div align="center">
 
-**AniMix** — приложение для просмотра аниме на Android и Windows. New Horizons — перерождение первого AniMix: одно приложение на телефоне и ПК, свой плеер, загрузки, онлайн-профиль и синхронизация между устройствами.
+<img src="shared/src/commonMain/composeResources/drawable/animix_logo.png" alt="AniMix" width="112" />
 
-Текущая версия — **1.2.0 re** «Make it yours».
+# AniMix New Horizons
 
-<p>
-  <img src="docs/screenshots/home.png" width="250" alt="Главная">
-  <img src="docs/screenshots/catalog.png" width="250" alt="Каталог">
-</p>
-<img src="docs/screenshots/home-desktop.png" width="760" alt="AniMix на Windows">
+**Твоё аниме. Твоя коллекция. На телефоне и на компьютере.**
 
-## Скачать
+Независимое приложение для Android и Windows с открытым исходным кодом.  
+На ПК работает нативно, без Android-эмулятора.
 
-**[Последний релиз](https://github.com/Wengine-wq/AniMix/releases/latest)**
+<a href="https://github.com/Wengine-wq/AniMix/releases/latest"><img src="https://img.shields.io/badge/%D0%A1%D0%BA%D0%B0%D1%87%D0%B0%D1%82%D1%8C-AniMix-EC8EB5?style=for-the-badge&logo=github&logoColor=white" alt="Скачать AniMix" /></a>
+<a href="https://t.me/animixoff"><img src="https://img.shields.io/badge/Telegram-%D0%9D%D0%BE%D0%B2%D0%BE%D1%81%D1%82%D0%B8%20%D0%B8%20%D0%BE%D0%B1%D1%80%D0%B0%D1%82%D0%BD%D0%B0%D1%8F%20%D1%81%D0%B2%D1%8F%D0%B7%D1%8C-229ED9?style=for-the-badge&logo=telegram&logoColor=white" alt="Официальный Telegram" /></a>
 
-| Платформа | Файл | Установка |
-| --- | --- | --- |
-| Android 8.0+ | `AniMix-<версия>-re-universal.apk` | Откройте APK и разрешите установку. Ставится отдельным приложением и не заменяет другие версии AniMix. |
-| Windows 10/11 (x64) | `AniMix-<версия>-re-Windows-x64.zip` | Распакуйте в постоянную папку и запустите `AniMix\AniMix.exe`. VLC устанавливать не нужно. |
+![Android](https://img.shields.io/badge/Android-8.0%2B-3DDC84?logo=android&logoColor=white)
+![Windows](https://img.shields.io/badge/Windows-10%2F11-0078D4?logo=windows&logoColor=white)
+![Kotlin](https://img.shields.io/badge/Kotlin-Multiplatform-7F52FF?logo=kotlin&logoColor=white)
+[![License](https://img.shields.io/badge/License-MIT-8B9AAF)](LICENSE)
 
-Новые версии приложение находит само и предлагает их на главной. На Android скачивается APK и открывается системный установщик. На Windows обновление скачивается и ставится после закрытия AniMix, затем приложение запускается снова. Настройки, списки и загрузки сохраняются.
+</div>
 
-## Возможности
+## Один каталог, два устройства
 
-- **Каталог и поиск.** Shikimori и YummyAnime в одной выдаче. Фильтры по типу, жанрам и году сохраняются при переходах.
-- **Встроенный плеер.** Выбор озвучки и качества, полноэкранный режим, автопереход, пропуск опенингов и эндингов, продолжение с места остановки.
-- **Загрузки.** Очередь серий с выбором озвучки и качества, просмотр без сети, офлайн-автопереход.
-- **Watch flow.** Очередь серий под свободное время с прогнозом окончания и остановкой по лимиту; можно смешивать разные тайтлы.
-- **Онлайн-профиль.** Вход через Google. Списки, оценки, просмотренные серии, часы, достижения и оформление профиля синхронизируются между устройствами — без дублей и без потери записей, в том числе без сети с отправкой позже.
-- **Horizon Link.** Начали серию на одном устройстве — продолжите на другом с той же озвучкой, качеством и позицией.
-- **Друзья.** Поиск по имени, заявки в уведомлениях, онлайн-статус, профиль друга со статистикой и коллекцией (если друг её открыл).
-- **Профиль и уровень.** Аватар, баннер, описание, закреплённое достижение, уровень кольцом вокруг аватара, активность и любимые жанры.
-- **Достижения.** За подтверждённый просмотр, коллекцию и привычки, включая секретные. Перемотка, повторы и перевод часов наград не дают.
-- **Итоги года.** Истории о вашем годе в AniMix с музыкой и анимацией.
-- **Перенос данных.** Импорт списков из Shikimori и Anixart; перенос списков, часов и достижений из локального профиля AniMix 2.x.
-- **Светлая и тёмная темы**, экономия батареи и отключение анимаций.
+AniMix вырос из желания пользоваться привычным аниме-каталогом не только на телефоне. В версии для Windows есть собственный интерфейс под большой экран, мышь и клавиатуру.
 
-## Из чего состоит
+<div align="center">
+<img src="docs/screenshots/home-desktop.png" width="760" alt="AniMix на Windows, главная страница" />
+<br />
+<img src="docs/screenshots/home.png" width="230" alt="Главный экран Android" />
+<img src="docs/screenshots/catalog.png" width="230" alt="Каталог Android" />
+<br />
+<sub>Скриншоты ранних сборок New Horizons; внешний вид развивается от версии к версии.</sub>
+</div>
 
-| Папка | Что внутри |
+## Что умеет AniMix
+
+| Возможность | Как это работает |
 | --- | --- |
-| `shared` | Весь интерфейс (Compose Multiplatform), тема, навигация, данные: каталог, плеер, загрузки, библиотека, достижения, аккаунт и синхронизация. |
-| `androidApp` | Точка входа Android, манифест, подпись релиза. |
-| `desktopApp` | Точка входа Windows, окно, упаковка с комплектным VLC. |
-| `server` | Сервер аккаунтов на Node.js + PostgreSQL: вход через Google, профили, синхронизация, друзья, Horizon Link. Развёртывание на VPS — `server/deploy`. |
-| `docs` | Правила интерфейса и описания подсистем. |
+| **Каталог и поиск** | Shikimori и YummyAnime, фильтры по жанрам, годам и типам тайтлов. |
+| **Личная коллекция** | Списки, оценки, прогресс просмотра и импорт из Shikimori и Anixart. |
+| **Horizon Link** | Перенос коллекции и прогресса между телефоном и ПК напрямую в общей Wi-Fi-сети. Для прямого обмена отдельный сервер не нужен. |
+| **Профиль и статистика** | Аватар, баннер, уровень, любимые жанры, достижения и итоги года. |
+| **Плеер и офлайн** | Встроенный плеер, выбор качества, продолжение с сохранённой позиции и управление загрузками. |
+| **Watch Flow** | Очередь серий с расчётом времени просмотра и остановкой по лимиту. |
+| **Интерфейс** | Светлая и тёмная темы, настройки анимаций и экономии батареи. |
 
-## Сборка
+> AniMix продолжает развиваться. Стабильная версия линии New Horizons доступна в [Releases](https://github.com/Wengine-wq/AniMix/releases/latest), а 2.0 New Sense находится в разработке.
+
+## Скачать и установить
+
+| Платформа | Что скачать | Как запустить |
+| --- | --- | --- |
+| Android 8.0+ | APK из последнего релиза | Открыть APK и разрешить установку. |
+| Windows 10/11 x64 | ZIP из последнего релиза | Распаковать в постоянную папку, запустить `AniMix\AniMix.exe`. VLC отдельно не нужен. |
+
+**[Открыть последний релиз →](https://github.com/Wengine-wq/AniMix/releases/latest)**
+
+В новых версиях приложения обновления предлагаются на главном экране. При обновлении Android поверх предыдущего New Horizons должна совпадать подпись APK. В релизе также есть `SHA256SUMS.txt` для проверки контрольных сумм файлов.
+
+## Что дальше: 2.0 New Sense
+
+Сейчас идёт работа над новым оформлением: жидким стеклом, цветовыми темами, профилем и удобством навигации. Бета ещё дорабатывается, поэтому стабильный релиз и экспериментальные сборки не стоит путать.
+
+Хочешь посмотреть, как развивается проект, или предложить идею? В [официальном Telegram-канале](https://t.me/animixoff) будут новости, релизы и обсуждения изменений. Если обнаружил ошибку, можно также создать [Issue на GitHub](https://github.com/Wengine-wq/AniMix/issues).
+
+## Для разработчиков
+
+AniMix написан на Kotlin и Compose Multiplatform.
+
+| Папка | Содержимое |
+| --- | --- |
+| `shared` | Общий интерфейс, навигация, каталог, библиотека и синхронизация. |
+| `androidApp` | Android-приложение, манифест и подпись релиза. |
+| `desktopApp` | Windows-приложение и упаковка с VLC. |
+| `server` | Исходники серверной реализации аккаунтов на Node.js и PostgreSQL. |
+| `docs` | Документация проекта. |
+
+<details>
+<summary><b>Сборка и тестирование</b></summary>
 
 Нужны JDK 21 и Android SDK (путь в `local.properties`).
 
 ```powershell
-$env:JAVA_HOME = 'D:\DevTools\jdk-21.0.12.1+1'
-.\gradlew :desktopApp:run                         # запустить на Windows
-.\gradlew :shared:desktopTest                     # тесты
-.\gradlew :androidApp:assembleDebug               # отладочный APK (ставится отдельно: app.animix.newhorizons.v3dev)
-.\gradlew :androidApp:assembleRelease             # релизный APK, подписанный ключом из %USERPROFILE%\.animix\release.properties
-.\gradlew :desktopApp:createReleaseDistributable  # папка AniMix для zip-релиза
+.\gradlew :desktopApp:run
+.\gradlew :shared:desktopTest
+.\gradlew :androidApp:assembleDebug
+.\gradlew :androidApp:assembleRelease
+.\gradlew :desktopApp:createReleaseDistributable
 ```
 
-Первая сборка для Windows скачивает и проверяет по контрольной сумме среду VLC (около 82 МБ).
+Debug APK устанавливается отдельно (`app.animix.newhorizons.v3dev`). Для release APK необходим ключ подписи; параметры находятся в `%USERPROFILE%\.animix\release.properties`. Первая сборка Windows скачивает и проверяет среду VLC (около 82 МБ).
 
-Сервер:
+Серверная часть: [server/README.md](server/README.md).
 
-```powershell
-cd server
-npm install
-npm test
-powershell -File deploy\deploy.ps1 -Ip <IP сервера>
-```
+Версии линии re: `1.<minor>.<patch> re`, тег `v1.<minor>.<patch>-re`, versionCode = 3000 + minor × 100 + patch. Инструкции: [docs/app-updates.md](docs/app-updates.md).
 
-Подробнее — [server/README.md](server/README.md).
+</details>
 
-## Версии и релизы
-
-Версии линии **re** нумеруются `1.<minor>.<patch> re`, тег релиза — `v1.<minor>.<patch>-re`, versionCode = 3000 + minor × 100 + patch. Приложение предлагает обновление только из релизов с таким тегом. Как выпустить исправление — [docs/app-updates.md](docs/app-updates.md).
-
-## Документация
+<details>
+<summary><b>Документация</b></summary>
 
 - [Правила интерфейса](docs/interface-guidelines.md)
 - [Синхронизация онлайн-профиля](docs/account-sync.md) · [Друзья, Horizon Link, итоги года](docs/social-horizon-review.md)
-- [Просмотр, уровень и экономия батареи](docs/viewing-levels-power.md) · [Watch flow](docs/watch-flow.md)
-- [Плеер и загрузки](docs/native-playback-downloads.md) · [Онлайн-профиль и миграция с 2.x](docs/legacy-migration.md)
+- [Просмотр, уровень и экономия батареи](docs/viewing-levels-power.md) · [Watch Flow](docs/watch-flow.md)
+- [Плеер и загрузки](docs/native-playback-downloads.md) · [Миграция с 2.x](docs/legacy-migration.md)
 - [План следующей версии](docs/roadmap.md)
+
+</details>
 
 ## Лицензия
 
-Код — [MIT](LICENSE). Шрифт Inter — SIL Open Font License ([licenses/OFL-Inter.txt](licenses/OFL-Inter.txt)). Сведения о комплектном VLC — [licenses/native-video.md](licenses/native-video.md). Названия, постеры и описания аниме принадлежат их правообладателям и загружаются из открытых каталогов.
+Код распространяется под лицензией [MIT](LICENSE). Шрифт Inter: [SIL Open Font License](licenses/OFL-Inter.txt). [Лицензии комплектного VLC](licenses/native-video.md). Названия, постеры и описания аниме принадлежат их правообладателям.
+
+<div align="center">
+
+**[Скачать AniMix](https://github.com/Wengine-wq/AniMix/releases/latest) · [Telegram](https://t.me/animixoff) · [Сообщить об ошибке](https://github.com/Wengine-wq/AniMix/issues)**
+
+</div>
