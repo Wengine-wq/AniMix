@@ -2,7 +2,7 @@ package app.animix.data
 
 /** Public release identity. [AppVersion] remains the numeric package/protocol version. */
 object AppRelease {
-    const val version = "2.0.0-rc.1"
+    const val version = "2.0.0"
     /** The build number compared with GitHub releases tagged `v<build>-re` (see UpdateSource). */
     const val build = "2.0.0"
     const val name = "New Sense"
@@ -24,7 +24,7 @@ object AppRelease {
         "В настройках загрузок можно задать число параллельных серий отдельно для Wi-Fi и мобильной сети.",
         "У Glacier новая светлая палитра и прозрачный знак в шапке.",
         "MyAnimeList даёт данные каталога, YummyAnime — русскую витрину, поиск и резервный каталог.",
-        "Android-бета обновляет установленную Qt beta.1 и переносит правки библиотеки и профиля.",
+        "Android-версия обновляет New Horizons и совместимые бета-сборки с сохранением данных.",
     )
 }
 

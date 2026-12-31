@@ -17,8 +17,8 @@ android {
         minSdk = 26
         targetSdk = 36
         // Qt 2.0.0-beta.1 shipped as 4000 under this package and the release certificate.
-        versionCode = 4014
-        versionName = "2.0.0-rc.1"
+        versionCode = 4015
+        versionName = "2.0.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
