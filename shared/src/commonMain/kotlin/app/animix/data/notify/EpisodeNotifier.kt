@@ -75,7 +75,7 @@ class EpisodeNotifier(
         if (!prefs.notifyNewEpisodes || now - state.checkedAt in 0 until minIntervalMs) return@withLock emptyList()
         val watching = library.state.value.entries.values.filter { it.status == ListStatus.Watching }
             .map { it.anime }.filter { it.status != AnimeStatus.Released }
-        val ids = watching.filter { it.source == AnimeSource.Shikimori }.map { it.id }
+        val ids = watching.filter { it.source == AnimeSource.MyAnimeList }.map { it.id }
         val fresh = try { (if (ids.isEmpty()) emptyList() else cards(ids)).associateBy { it.key } }
             catch (cancel: CancellationException) { throw cancel }
             catch (error: Exception) { AppLog.failure("Notify", "cards", error); throw error }

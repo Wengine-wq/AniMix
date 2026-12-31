@@ -16,7 +16,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
@@ -45,10 +44,15 @@ fun DownloadsScreen(graph: AppGraph, navigator: Navigator, contentPadding: Paddi
     val downloads by graph.downloads.state.collectAsState()
     val notice by graph.downloads.notice.collectAsState()
     val scope = rememberCoroutineScope()
+    val slots by graph.downloadSlots.collectAsState()
     var error by remember { mutableStateOf<String?>(null) }
+    val finished = downloads.filter { it.status == DownloadStatus.Completed }
     val titles = downloads.groupBy { it.anime.key }.values.toList()
-    val running = downloads.any { it.active || it.status == DownloadStatus.Queued }
-    val done = downloads.count { it.status == DownloadStatus.Completed }
+    val pendingTitles = titles.filter { episodes -> episodes.any { it.status != DownloadStatus.Completed } }
+    val savedTitles = titles.filter { episodes -> episodes.all { it.status == DownloadStatus.Completed } }
+    val active = downloads.filter { it.active }
+    val queued = downloads.filter { it.status == DownloadStatus.Queued }
+    val running = active.isNotEmpty() || queued.isNotEmpty()
     val fontScale = LocalDensity.current.fontScale
     fun action(block: suspend () -> Unit) { scope.launch {
         try { block(); error = null } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
@@ -69,25 +73,42 @@ fun DownloadsScreen(graph: AppGraph, navigator: Navigator, contentPadding: Paddi
                         Column(Modifier.weight(1f)) {
                             Txt("Загрузки", AniMixTheme.type.title)
                             Txt(if (downloads.isEmpty()) "Смотрите без интернета" else
-                                "Готово $done из ${downloads.size} · ${megabytes(downloads.sumOf { it.downloadedBytes })}",
+                                "${finished.size} сохранено · ${fileSize(finished.sumOf { it.downloadedBytes })}",
                                 AniMixTheme.type.caption, modifier = Modifier.padding(top = 4.dp))
                         }
-                        // Acts on the whole queue, so it says so in words, not only with an icon.
-                        if (done < downloads.size) Chip(if (running) "Пауза всего" else "Продолжить всё", false,
-                            { action { if (running) graph.downloads.pauseAll() else graph.downloads.resumeAll() } },
-                            icon = if (running) AniMixIcons.Pause else AniMixIcons.Play)
+                        IconCircle(AniMixIcons.Settings, { navigator.push(Route.SettingsSection("Downloads")) },
+                            contentDescription = "Настройки загрузок")
+                    }
+                    if (finished.size < downloads.size) {
+                        Row(Modifier.fillMaxWidth().padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween) {
+                            Txt("Занято ${active.size} из $slots потоков", AniMixTheme.type.caption,
+                                modifier = Modifier.weight(1f).padding(end = 8.dp))
+                            Chip(if (running) "Пауза всего" else "Продолжить всё", false,
+                                { action { if (running) graph.downloads.pauseAll() else graph.downloads.resumeAll() } },
+                                icon = if (running) AniMixIcons.Pause else AniMixIcons.Play)
+                        }
                     }
                     (error ?: notice)?.let { Txt(it, AniMixTheme.type.caption, modifier = Modifier.padding(top = 12.dp)) }
                 }
             }
-            if (titles.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
-                MascotMessage("Серии всегда под рукой",
+            if (downloads.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
+                MessageState("Серии всегда под рукой",
                     message = "На странице аниме откройте «Ещё → Загрузки» и сохраните серии для просмотра без сети.",
-                    pose = MascotPose.Relaxed,
-                    onExplore = { navigator.select(app.animix.ui.navigation.Tab.Catalog) })
+                    icon = AniMixIcons.Download, actionLabel = "Открыть каталог", actionIcon = AniMixIcons.Search,
+                    onAction = { navigator.select(app.animix.ui.navigation.Tab.Catalog) })
             }
-            items(titles, key = { it.first().anime.key }) { episodes ->
-                DownloadTitleCard(episodes) { navigator.push(Route.Downloads(episodes.first().anime)) }
+            if (pendingTitles.isNotEmpty()) {
+                item(span = { GridItemSpan(maxLineSpan) }) { Txt("Очередь тайтлов", AniMixTheme.type.heading) }
+                items(pendingTitles, key = { it.first().anime.key }) { episodes ->
+                    DownloadTitleCard(episodes) { navigator.push(Route.Downloads(episodes.first().anime)) }
+                }
+            }
+            if (savedTitles.isNotEmpty()) {
+                item(span = { GridItemSpan(maxLineSpan) }) { Txt("На устройстве", AniMixTheme.type.heading) }
+                items(savedTitles, key = { it.first().anime.key }) { episodes ->
+                    DownloadTitleCard(episodes) { navigator.push(Route.Downloads(episodes.first().anime)) }
+                }
             }
         }
     }
@@ -189,7 +210,7 @@ fun TitleDownloadsScreen(graph: AppGraph, navigator: Navigator, opened: app.anim
                             Txt(
                                 if (add) "Скачать серии для просмотра без интернета"
                                 else if (items.isEmpty()) "Серий в загрузках нет"
-                                else "В загрузках ${items.count { it.status == DownloadStatus.Completed }} из ${items.size} · ${megabytes(items.sumOf { it.downloadedBytes })}",
+                                else "В загрузках ${items.count { it.status == DownloadStatus.Completed }} из ${items.size} · ${fileSize(items.sumOf { it.downloadedBytes })}",
                                 AniMixTheme.type.caption,
                             )
                             if (anime.title.isNotEmpty()) Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -348,25 +369,18 @@ fun TitleDownloadsScreen(graph: AppGraph, navigator: Navigator, opened: app.anim
     }
 }
 
-private fun megabytes(bytes: Long): String = if (bytes >= 1024L * 1024 * 1024) {
-    val tenths = bytes * 10 / (1024L * 1024 * 1024)
-    "${tenths / 10},${tenths % 10} ГБ"
-} else "${bytes / 1024 / 1024} МБ"
-
-private fun DownloadItem.share(): Float = when {
-    status == DownloadStatus.Completed -> 1f
-    totalParts > 0 -> (completedParts.toFloat() / totalParts).coerceIn(0f, 0.99f)
-    else -> 0f
-}
-
-private fun List<DownloadItem>.overallProgress(): Float = if (isEmpty()) 0f else (sumOf { it.share().toDouble() } / size).toFloat()
-
-private fun List<DownloadItem>.queueLabel(): String = when {
-    all { it.status == DownloadStatus.Completed } -> "Скачано"
-    any { it.active } -> if (any { it.status == DownloadStatus.Assembling }) "Сборка файла" else "Скачивается"
-    any { it.status == DownloadStatus.Queued } -> "В очереди"
-    any { it.status == DownloadStatus.Failed } -> "Есть ошибки"
-    else -> "На паузе"
+private fun fileSize(bytes: Long): String {
+    val kibibyte = 1024L
+    val mebibyte = kibibyte * 1024
+    val gibibyte = mebibyte * 1024
+    val (unit, label) = when {
+        bytes >= gibibyte -> gibibyte to "ГБ"
+        bytes >= mebibyte -> mebibyte to "МБ"
+        bytes >= kibibyte -> kibibyte to "КБ"
+        else -> return "$bytes Б"
+    }
+    val tenths = bytes % unit * 10 / unit
+    return if (tenths == 0L) "${bytes / unit} $label" else "${bytes / unit},$tenths $label"
 }
 
 @Composable
@@ -374,25 +388,32 @@ private fun DownloadTitleCard(items: List<DownloadItem>, onClick: () -> Unit) {
     val anime = items.first().anime
     val colors = AniMixTheme.colors
     val interaction = remember { MutableInteractionSource() }
-    val progress = items.overallProgress()
-    val failed = items.any { it.status == DownloadStatus.Failed } && items.none { it.active || it.status == DownloadStatus.Queued }
+    val ready = items.count { it.status == DownloadStatus.Completed }
+    val failed = items.count { it.status == DownloadStatus.Failed }
+    val active = items.count { it.active }
+    val status = when {
+        ready == items.size -> "Скачано"
+        active > 0 -> "В работе · $active"
+        items.any { it.status == DownloadStatus.Queued } -> "В очереди"
+        failed > 0 -> "Ошибки · $failed"
+        else -> "На паузе"
+    }
+    val progress = if (ready == items.size) null else items.sumOf { episode ->
+        // Muxing is a separate phase. Its input has already been fully saved.
+        if (episode.status == DownloadStatus.Assembling) 1.0 else (episode.progressFraction ?: 0f).toDouble()
+    }.takeIf { it > 0 }?.div(items.size)?.toFloat()
     Column(Modifier.pressScale(interaction).clickable(interaction, indication = androidx.compose.foundation.LocalIndication.current, role = Role.Button, onClick = onClick)) {
-        Box {
-            RemoteImage(anime.posterUrl, Modifier.fillMaxWidth().aspectRatio(0.7f), shape = AniMixTheme.shapes.large)
-            Txt("${(progress * 100).toInt()}%", AniMixTheme.type.micro, color = Color.White,
-                modifier = Modifier.align(Alignment.TopEnd).padding(8.dp).clip(AniMixTheme.shapes.pill)
-                    .background(Color.Black.copy(alpha = 0.65f)).padding(horizontal = 8.dp, vertical = 4.dp))
-        }
+        RemoteImage(anime.posterUrl, Modifier.fillMaxWidth().aspectRatio(0.7f), shape = AniMixTheme.shapes.large)
         Spacer(Modifier.height(10.dp))
         Txt(anime.title, AniMixTheme.type.label, maxLines = 2, modifier = Modifier.heightIn(min = 32.dp).padding(horizontal = 2.dp))
         Spacer(Modifier.height(4.dp))
-        Txt(items.queueLabel(), AniMixTheme.type.micro, color = if (failed) colors.danger else colors.textSecondary,
+        Txt(status, AniMixTheme.type.label, maxLines = 2,
+            color = when { active > 0 -> colors.accentText; failed > 0 -> colors.danger; else -> colors.textSecondary },
             modifier = Modifier.padding(horizontal = 2.dp))
-        Spacer(Modifier.height(8.dp))
-        DownloadProgress(progress)
-        Spacer(Modifier.height(6.dp))
-        Txt("${items.count { it.status == DownloadStatus.Completed }} из ${items.size} · ${megabytes(items.sumOf { it.downloadedBytes })}",
+        Txt(if (ready == items.size) "Серий: $ready · ${fileSize(items.sumOf { it.downloadedBytes })}"
+            else "Сохранено $ready из ${items.size}",
             AniMixTheme.type.micro, maxLines = 1, modifier = Modifier.padding(horizontal = 2.dp))
+        progress?.let { DownloadProgress(it, Modifier.padding(top = 8.dp)) }
     }
 }
 
@@ -407,34 +428,56 @@ private fun DownloadProgress(progress: Float, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun DownloadEpisodeCard(item: DownloadItem, entry: LibraryEntry?, onPlay: () -> Unit, onPause: () -> Unit, onResume: () -> Unit, onRemove: () -> Unit) {
+private fun DownloadEpisodeCard(
+    item: DownloadItem,
+    entry: LibraryEntry?,
+    onPlay: () -> Unit,
+    onPause: () -> Unit,
+    onResume: () -> Unit,
+    onRemove: () -> Unit,
+) {
     val colors = AniMixTheme.colors
     val ready = item.status == DownloadStatus.Completed
     val watched = entry?.isEpisodeWatched(item.episode.number) == true
     val position = entry?.episodePositions?.get(item.episode.number) ?: 0
     val busy = item.active || item.status == DownloadStatus.Queued
     // One row per saved episode: number, state with progress, then the actions for this episode only.
+    val progress = item.progressFraction
     EpisodeCardSurface(selected = item.active, onClick = onPlay, enabled = ready) {
         Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             EpisodeBadge(item.episode.number, watched = watched, highlight = ready && !watched)
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Txt(when (item.status) {
+                val status = if (item.retrying) "Ждём повторной попытки" else when (item.status) {
                         DownloadStatus.Completed -> if (watched) "Просмотрено" else if (position > 0) "Продолжить просмотр" else "Готово к просмотру"
                         DownloadStatus.Failed -> "Ошибка загрузки"
                         DownloadStatus.Queued -> "В очереди"
                         DownloadStatus.Resolving -> "Готовим ссылку"
                         DownloadStatus.Assembling -> "Собираем файл"
-                        DownloadStatus.Paused -> "На паузе · ${(item.share() * 100).toInt()}%"
-                        DownloadStatus.Downloading -> "Скачивается · ${(item.share() * 100).toInt()}%"
-                    }, AniMixTheme.type.label, color = when { item.status == DownloadStatus.Failed -> colors.danger; watched -> colors.textSecondary; else -> colors.textPrimary }, maxLines = 1)
+                        DownloadStatus.Paused -> "На паузе"
+                        DownloadStatus.Downloading -> "Скачивается"
                 }
+                val percent = progress?.takeIf { !ready }?.let { " · ${(it * 100).toInt()}%" }.orEmpty()
+                Txt(status + percent, AniMixTheme.type.label, color = when {
+                    item.status == DownloadStatus.Failed -> colors.danger
+                    item.active -> colors.accentText
+                    else -> colors.textSecondary
+                })
                 Txt(
-                    if (item.status == DownloadStatus.Failed) item.error ?: "Попробуйте ещё раз" else "${item.quality} · ${megabytes(item.downloadedBytes)}",
+                    if (item.status == DownloadStatus.Failed) item.error ?: "Попробуйте ещё раз" else buildList {
+                        add(item.quality)
+                        if (item.downloadedBytes > 0) add(fileSize(item.downloadedBytes))
+                        if (item.status == DownloadStatus.Downloading && !item.retrying) {
+                            item.bytesPerSecond?.let { add("${fileSize(it)}/с") }
+                            item.remainingSeconds?.let {
+                                add(if (it < 60) "осталось $it с" else if (it < 3600) "около ${(it + 59) / 60} мин"
+                                    else "около ${it / 3600} ч ${it % 3600 / 60} мин")
+                            }
+                        }
+                    }.joinToString(" · "),
                     AniMixTheme.type.micro, maxLines = 2, modifier = Modifier.padding(top = 2.dp),
                 )
-                if (!ready) DownloadProgress(item.share(), Modifier.padding(top = 8.dp))
+                if (!ready && progress != null) DownloadProgress(progress, Modifier.padding(top = 8.dp))
                 // How far the viewer got in a saved, unfinished episode.
                 val duration = item.episode.durationSeconds?.takeIf { it > 0 }
                 if (ready && !watched && position > 0 && duration != null) DownloadProgress((position / 1000f / duration).coerceIn(0.05f, 1f), Modifier.padding(top = 8.dp))
@@ -443,7 +486,8 @@ private fun DownloadEpisodeCard(item: DownloadItem, entry: LibraryEntry?, onPlay
             when {
                 ready -> RowIcon(AniMixIcons.Play, "Смотреть серию ${item.episode.number}", accent = true, onClick = onPlay)
                 busy -> RowIcon(AniMixIcons.Pause, "Приостановить серию ${item.episode.number}", onClick = onPause)
-                else -> RowIcon(AniMixIcons.Retry, "Продолжить загрузку серии ${item.episode.number}", onClick = onResume)
+                item.status == DownloadStatus.Failed -> RowIcon(AniMixIcons.Retry, "Повторить загрузку серии ${item.episode.number}", onClick = onResume)
+                else -> RowIcon(AniMixIcons.Play, "Продолжить загрузку серии ${item.episode.number}", onClick = onResume)
             }
             RowIcon(AniMixIcons.Trash, "Удалить серию ${item.episode.number}", onClick = onRemove)
         }
@@ -486,7 +530,7 @@ private fun RowIcon(icon: androidx.compose.ui.graphics.vector.ImageVector, descr
                     title = "Серия ${item.episode.number}",
                     subtitle = listOf(item.anime.title, item.studio, "без интернета").joinToString(" · "),
                     // Skip times stored when the episode was watched or queued work offline too.
-                    skips = { duration -> graph.skips.plan(item.anime, item.episode, duration) },
+                    skips = { duration -> graph.skips.plan(item.anime, item.episode, duration, includeEstimates = false) },
                     initialPositionMs = library.entry(item.anime)?.episodePositions?.get(item.episode.number) ?: 0,
                     // Nothing online here: no Horizon Link, no presence binding, no quality list for one file.
                     onProgress = { graph.library.saveEpisodePosition(item.anime, item.episode.number, it) },
@@ -529,7 +573,7 @@ private fun EpisodeBadge(number: String, watched: Boolean, highlight: Boolean) {
         if (watched) {
             Box(Modifier.size(18.dp).align(Alignment.BottomEnd).clip(androidx.compose.foundation.shape.CircleShape).background(colors.accent),
                 contentAlignment = Alignment.Center) {
-                Icon(AniMixIcons.Check, "Просмотрено", Modifier.size(11.dp), tint = colors.onAccent)
+                Icon(AniMixIcons.Check, "Просмотрено", Modifier.size(11.dp), tint = colors.onSolidAccent)
             }
         }
     }
@@ -549,7 +593,7 @@ private fun PickEpisodeRow(number: String, picked: Boolean, watched: Boolean, en
             }
             Box(Modifier.size(24.dp).clip(androidx.compose.foundation.shape.CircleShape)
                 .background(if (picked) colors.accent else colors.outline), contentAlignment = Alignment.Center) {
-                if (picked) Icon(AniMixIcons.Check, "Выбрана", Modifier.size(14.dp), tint = colors.onAccent)
+                if (picked) Icon(AniMixIcons.Check, "Выбрана", Modifier.size(14.dp), tint = colors.onSolidAccent)
             }
         }
     }
@@ -561,8 +605,9 @@ private fun ContinueOffline(item: DownloadItem, positionMs: Long, onPlay: () -> 
     val colors = AniMixTheme.colors
     EpisodeCardSurface(selected = true, onClick = onPlay) {
         Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(44.dp).clip(androidx.compose.foundation.shape.CircleShape).background(colors.accentGradient), contentAlignment = Alignment.Center) {
-                Icon(AniMixIcons.Play, null, Modifier.size(18.dp), tint = colors.onAccent)
+            Box(Modifier.size(44.dp).controlGlass(androidx.compose.foundation.shape.CircleShape, colors.accent.copy(alpha = 0.92f)),
+                contentAlignment = Alignment.Center) {
+                Icon(AniMixIcons.Play, null, Modifier.size(18.dp), tint = colors.onSolidAccent)
             }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {

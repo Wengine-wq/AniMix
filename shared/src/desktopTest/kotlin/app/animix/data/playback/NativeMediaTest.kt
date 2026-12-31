@@ -63,7 +63,9 @@ class NativeMediaTest {
             val pausedAt = backend.state.value.positionMs
             delay(700)
             assertTrue(kotlin.math.abs(backend.state.value.positionMs - pausedAt) < 300)
-            backend.seekTo(6500); backend.play()
+            backend.seekTo(6500)
+            withTimeout(5_000) { backend.state.first { it.positionMs >= 6500 && !it.seeking && !it.playing } }
+            backend.play()
             withTimeout(8_000) { backend.state.first { it.positionMs >= 6500 } }
             withTimeout(12_000) { backend.state.first { it.ready && it.playing && it.positionMs >= 6500 } }
             assertNull(backend.state.value.error)

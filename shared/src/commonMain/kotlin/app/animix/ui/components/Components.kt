@@ -247,7 +247,7 @@ fun formatScore(score: Double): String {
 fun ScoreBadge(score: Double, modifier: Modifier = Modifier) {
     val colors = AniMixTheme.colors
     Row(
-        modifier.clip(AniMixTheme.shapes.pill).background(Color(0x99000000)).padding(horizontal = 7.dp, vertical = 3.dp),
+        modifier.controlGlass(AniMixTheme.shapes.pill, Color(0xAF181C29)).padding(horizontal = 7.dp, vertical = 3.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(AniMixIcons.Star, null, Modifier.size(11.dp), tint = colors.star)
@@ -297,8 +297,17 @@ val LocalListMarks = androidx.compose.runtime.compositionLocalOf<Map<String, Lis
  * off where the screen already says it (one's own lists).
  */
 @Composable
-fun AnimeCard(anime: Anime, onClick: () -> Unit, modifier: Modifier = Modifier, caption: String? = null, mark: Boolean = true) {
+fun AnimeCard(
+    anime: Anime,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    caption: String? = null,
+    mark: Boolean = true,
+    captionOnPoster: Boolean = false,
+) {
     val type = AniMixTheme.type
+    val coverCaption = captionOnPoster && LocalDensity.current.fontScale <= 1.25f
+    val metadata = caption ?: anime.metaLine()
     val interaction = remember { MutableInteractionSource() }
     val listed = if (mark) LocalListMarks.current[anime.key] else null
     val actions = LocalPosterActions.current
@@ -330,34 +339,59 @@ fun AnimeCard(anime: Anime, onClick: () -> Unit, modifier: Modifier = Modifier, 
         Box(Modifier.onGloballyPositioned { poster = it }.clip(AniMixTheme.shapes.large).indication(interaction, androidx.compose.foundation.LocalIndication.current)) {
             RemoteImage(anime.posterUrl, Modifier.fillMaxWidth().aspectRatio(0.7f), shape = AniMixTheme.shapes.large)
             anime.score?.let { ScoreBadge(it, Modifier.align(Alignment.TopEnd).padding(6.dp)) }
-            if (listed != null) {
-                Txt(listed.label, type.micro, color = Color.White, maxLines = 1,
-                    modifier = Modifier.align(Alignment.BottomStart).padding(start = 6.dp, end = 6.dp, bottom = if (listed.progress != null) 9.dp else 6.dp)
-                        .clip(AniMixTheme.shapes.pill).background(Color(0x99000000)).padding(horizontal = 7.dp, vertical = 3.dp))
-                listed.progress?.let { progress ->
-                    Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(3.dp).background(Color(0x66000000))) {
-                        Box(Modifier.fillMaxWidth(progress.coerceIn(0.03f, 1f)).fillMaxHeight().background(AniMixTheme.colors.accent))
-                    }
+            if (coverCaption) {
+                if (listed != null) {
+                    PosterListMark(listed.label, Modifier.align(Alignment.TopStart).padding(start = 7.dp, top = 7.dp, end = 57.dp))
+                }
+                Column(
+                    Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                        .background(Brush.verticalGradient(0f to Color.Transparent, 0.50f to Color(0xB7111524), 1f to Color(0xF2111524)))
+                        .padding(start = 12.dp, end = 12.dp, top = 28.dp, bottom = 10.dp),
+                ) {
+                    Txt(anime.title, type.subheading, maxLines = 2, color = Color.White)
+                }
+            } else if (listed != null) {
+                PosterListMark(listed.label,
+                    Modifier.align(Alignment.BottomStart).padding(start = 6.dp, end = 6.dp, bottom = if (listed.progress != null) 9.dp else 6.dp))
+            }
+            listed?.progress?.let { progress ->
+                Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(3.dp).background(Color(0x66000000))) {
+                    Box(Modifier.fillMaxWidth(progress.coerceIn(0.03f, 1f)).fillMaxHeight().background(AniMixTheme.colors.accent))
                 }
             }
         }
-        Spacer(Modifier.height(10.dp))
-        // The year and episodes follow the title directly; rows of cards still line up at the posters.
-        Txt(anime.title, type.label, maxLines = 2, modifier = Modifier.padding(horizontal = 2.dp))
-        Spacer(Modifier.height(2.dp))
-        Txt(caption ?: anime.metaLine(), type.micro, maxLines = 1, modifier = Modifier.padding(horizontal = 2.dp))
+        if (coverCaption) {
+            Txt(metadata, type.micro, maxLines = 1, modifier = Modifier.padding(start = 5.dp, end = 5.dp, top = 6.dp))
+        } else {
+            Spacer(Modifier.height(10.dp))
+            Txt(anime.title, type.label, maxLines = 2, modifier = Modifier.padding(horizontal = 2.dp))
+            Spacer(Modifier.height(2.dp))
+            Txt(metadata, type.micro, maxLines = 1, modifier = Modifier.padding(horizontal = 2.dp))
+        }
     }
 }
 
 @Composable
-fun AnimeCardPlaceholder(modifier: Modifier = Modifier) {
+private fun PosterListMark(label: String, modifier: Modifier = Modifier) {
+    Txt(label, AniMixTheme.type.micro, color = Color.White, maxLines = 1,
+        modifier = modifier.clip(AniMixTheme.shapes.pill).background(Color(0x99000000)).padding(horizontal = 7.dp, vertical = 3.dp))
+}
+
+@Composable
+fun AnimeCardPlaceholder(modifier: Modifier = Modifier, captionOnPoster: Boolean = false) {
+    val coverCaption = captionOnPoster && LocalDensity.current.fontScale <= 1.25f
     SkeletonGroup("Загружается тайтл", modifier) {
         Column {
             Shimmer(Modifier.fillMaxWidth().aspectRatio(0.7f), AniMixTheme.shapes.large)
-            Spacer(Modifier.height(10.dp))
-            SkeletonText(AniMixTheme.type.label, Modifier.padding(horizontal = 2.dp), lines = 2)
-            Spacer(Modifier.height(2.dp))
-            SkeletonText(AniMixTheme.type.micro, Modifier.padding(horizontal = 2.dp), fraction = 0.6f)
+            if (coverCaption) {
+                Spacer(Modifier.height(6.dp))
+                SkeletonText(AniMixTheme.type.micro, Modifier.padding(horizontal = 5.dp), fraction = 0.6f)
+            } else {
+                Spacer(Modifier.height(10.dp))
+                SkeletonText(AniMixTheme.type.label, Modifier.padding(horizontal = 2.dp), lines = 2)
+                Spacer(Modifier.height(2.dp))
+                SkeletonText(AniMixTheme.type.micro, Modifier.padding(horizontal = 2.dp), fraction = 0.6f)
+            }
         }
     }
 }
@@ -391,18 +425,20 @@ fun MoreChip(text: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun Chip(text: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier, icon: ImageVector? = null) {
+fun Chip(text: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier, icon: ImageVector? = null,
+    prominentSelection: Boolean = false) {
     val colors = AniMixTheme.colors
     val shape = AniMixTheme.shapes.pill
-    val background by animateColorAsState(if (selected) colors.accentSoft else colors.chip)
-    val content by animateColorAsState(if (selected) colors.accentText else colors.textSecondary)
+    val solidSelection = prominentSelection && !colors.isDark
+    val selectedFill = if (solidSelection) colors.accentStrong else if (prominentSelection) colors.accent.copy(alpha = 0.24f) else colors.accentSoft
+    val background by animateColorAsState(if (selected) selectedFill else if (colors.isDark) colors.chip else colors.actionSurface)
+    val content by animateColorAsState(if (!selected) colors.textSecondary else if (solidSelection) Color.White else colors.accentText)
     val interaction = remember { MutableInteractionSource() }
     Row(
         modifier
             .pressScale(interaction)
             .clip(shape)
             .background(background)
-            .rim(shape, accent = selected)
             .clickable(interaction, indication = androidx.compose.foundation.LocalIndication.current, onClick = onClick)
             .focusOutline(interaction, shape)
             .padding(horizontal = 14.dp, vertical = 8.dp),
@@ -433,15 +469,15 @@ fun PrimaryButton(
             .pressScale(interaction)
             .then(if (enabled) Modifier.accentGlow(shape) else Modifier)
             .clip(shape)
-            .background(if (enabled) colors.accentGradient else SolidColor(colors.surfaceRaised))
+            .background(if (enabled) colors.actionGradient else SolidColor(colors.surfaceRaised))
             .then(if (enabled) Modifier.highlight(shape) else Modifier)
-            .clickable(interaction, indication = androidx.compose.foundation.LocalIndication.current, enabled = enabled, onClick = onClick)
+            .clickable(interaction, indication = androidx.compose.foundation.LocalIndication.current, enabled = enabled, role = Role.Button, onClick = onClick)
             .focusOutline(interaction, shape)
             .padding(horizontal = 22.dp),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        val content = if (enabled) colors.onAccent else colors.textMuted
+        val content = if (enabled) colors.onSolidAccent else colors.textMuted
         if (icon != null) {
             Icon(icon, null, Modifier.size(18.dp), tint = content)
             Spacer(Modifier.width(8.dp))
@@ -461,9 +497,7 @@ fun SecondaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modi
             .alpha(if (enabled) 1f else 0.45f)
             .pressScale(interaction)
             .clip(shape)
-            .background(colors.chip)
-            .liquidSheen()
-            .rim(shape, accent = false)
+            .background(colors.actionSurface)
             .clickable(interaction, indication = androidx.compose.foundation.LocalIndication.current, enabled = enabled, role = Role.Button, onClick = onClick)
             .focusOutline(interaction, shape)
             .padding(horizontal = 20.dp),
@@ -496,7 +530,7 @@ fun CountBadge(count: Int, modifier: Modifier = Modifier) {
             .padding(horizontal = 4.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Txt(if (count > 9) "9+" else "$count", AniMixTheme.type.micro, color = colors.onAccent, maxLines = 1)
+        Txt(if (count > 9) "9+" else "$count", AniMixTheme.type.micro, color = colors.onSolidAccent, maxLines = 1)
     }
 }
 
@@ -524,10 +558,10 @@ fun IconCircle(
             .pressScale(interaction, pressed = 0.92f)
             .then(
                 when {
-                    active -> Modifier.clip(CircleShape).background(colors.accentSoft).rim(CircleShape, accent = true)
+                    active -> Modifier.clip(CircleShape).background(colors.accentSoft)
                     glass -> Modifier.glass(CircleShape, backdrop = glassSource != null, source = glassSource, radius = 18.dp,
                         tint = 0.45f, lens = true, interaction = interaction.takeIf { enabled })
-                    else -> Modifier.clip(CircleShape).background(colors.chip).liquidSheen().rim(CircleShape, accent = false)
+                    else -> Modifier.clip(CircleShape).background(if (colors.isDark) colors.chip else colors.actionSurface)
                 },
             )
             .clickable(interaction, indication = androidx.compose.foundation.LocalIndication.current, enabled = enabled, role = Role.Button, onClick = onClick)
@@ -664,11 +698,11 @@ fun RowDivider() = Box(Modifier.fillMaxWidth().padding(start = RowTextInset).hei
 
 /** A group of rows under a quiet caption: settings read as a few named groups instead of one long list. */
 @Composable
-fun RowGroup(title: String?, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+fun RowGroup(title: String?, modifier: Modifier = Modifier, outlined: Boolean = true, content: @Composable () -> Unit) {
     Column(modifier.fillMaxWidth()) {
         if (title != null) Txt(title.uppercase(), AniMixTheme.type.micro, color = AniMixTheme.colors.textMuted,
             modifier = Modifier.padding(start = 14.dp, bottom = 6.dp))
-        Panel { content() }
+        Panel(outlined = outlined) { content() }
     }
 }
 
@@ -699,7 +733,7 @@ fun ToggleRow(title: String, checked: Boolean, onChange: (Boolean) -> Unit, icon
         Box(Modifier.size(width = 44.dp, height = 26.dp).clip(AniMixTheme.shapes.pill).background(track)
             .border(1.dp, if (checked && enabled) track else colors.outline, AniMixTheme.shapes.pill), contentAlignment = Alignment.CenterStart) {
             Box(Modifier.offset(x = (3 + 18 * thumb).dp).size(20.dp).clip(CircleShape)
-                .background(if (checked && enabled) colors.onAccent else colors.textMuted))
+                .background(if (checked && enabled) colors.onSolidAccent else colors.textMuted))
         }
     }
 }
@@ -753,7 +787,7 @@ fun ProgressLine(progress: Float, modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun Panel(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+fun Panel(modifier: Modifier = Modifier, outlined: Boolean = true, content: @Composable () -> Unit) {
     val colors = AniMixTheme.colors
     Column(
         modifier
@@ -762,7 +796,7 @@ fun Panel(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
             .clip(AniMixTheme.shapes.large)
             .background(colors.surface.copy(alpha = if (colors.isDark) 0.72f else 0.82f))
             .liquidSheen(0.7f)
-            .rim(AniMixTheme.shapes.large, accent = false),
+            .then(if (outlined) Modifier.rim(AniMixTheme.shapes.large, accent = false) else Modifier),
     ) { content() }
 }
 

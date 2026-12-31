@@ -28,7 +28,9 @@ import java.io.File
  * `--hover=200,200 --leave=4000` checks mouse pause and resume without opening a window.
  * `--click=1000:Начать сессию` invokes a visible button by its semantic label after 1 second; repeat for a sequence.
  * `--load-delay-ms=60000` holds network loading states for deterministic skeleton previews.
- * `--drag=1000:description:0:250` drags a semantic target over 700 ms; `--touch` uses touch input.
+ * `--drag=1000:description:0:250` drags a semantic target over 700 ms. `--drag-hold-ms=1200` holds
+ * the pointer at the destination before release. `--touch` uses touch input.
+ * `--tap=1000:320:140` sends a tap at a pixel position; repeat for a gesture sequence.
  * Nothing is shown on screen and no window takes focus.
  */
 @OptIn(ExperimentalComposeUiApi::class)
@@ -52,11 +54,17 @@ object Snapshot {
         val clicks = args.filter { it.startsWith("--click=") }.map {
             val action = it.substringAfter('=').split(':', limit = 2)
             // Labels may be written as К… escapes: Windows launchers can lose Cyrillic arguments.
-            action[0].toLong() to Regex("""\\u([0-9a-fA-F]{4})""").replace(action[1]) { it.groupValues[1].toInt(16).toChar().toString() }
+            action[0].toLong() to decodeLabel(action[1])
         }.sortedBy { it.first }
 
         val drag = args.firstOrNull { it.startsWith("--drag=") }?.substringAfter('=')?.split(':', limit = 4)
+        val dragLabel = drag?.getOrNull(1)?.let(::decodeLabel)
+        val dragHold = args.firstOrNull { it.startsWith("--drag-hold-ms=") }?.substringAfter('=')?.toLongOrNull()?.coerceAtLeast(0) ?: 0L
         val touch = "--touch" in args
+        val taps = args.filter { it.startsWith("--tap=") }.map {
+            val (time, x, y) = it.substringAfter('=').split(':')
+            time.toLong() to Offset(x.toFloat(), y.toFloat())
+        }.sortedBy { it.first }
         val scene = ImageComposeScene(width, height, Density(density, fontScale)) {
             CompositionLocalProvider(LocalLoadPreviewDelay provides loadDelay) { App(graph, startLink = link) }
         }
@@ -68,8 +76,10 @@ object Snapshot {
             var hovered = false
             var left = false
             var clickIndex = 0
+            var tapIndex = 0
             var dragStart: Offset? = null
             var dragEnded = false
+            var dragAtDestination = false
             while ((System.nanoTime() - started) / 1_000_000 < duration) {
                 val rendered = scene.render(System.nanoTime())
                 val elapsed = (System.nanoTime() - started) / 1_000_000
@@ -85,10 +95,23 @@ object Snapshot {
                     }
                     if ((if (hold) target?.config?.getOrNull(SemanticsActions.OnLongClick) else target?.config?.getOrNull(SemanticsActions.OnClick))?.action?.invoke() == true) clickIndex++
                 }
+                if (tapIndex < taps.size && elapsed >= taps[tapIndex].first) {
+                    val position = taps[tapIndex++].second
+                    val type = if (touch) PointerType.Touch else PointerType.Mouse
+                    scene.sendPointerEvent(PointerEventType.Press, position, type = type,
+                        buttons = PointerButtons(isPrimaryPressed = true), button = PointerButton.Primary)
+                    scene.sendPointerEvent(PointerEventType.Release, position, type = type, button = PointerButton.Primary)
+                }
                 if (drag != null && !dragEnded && elapsed >= drag[0].toLong()) {
                     if (dragStart == null) {
                         val target = scene.semanticsOwners.asSequence().flatMap { nodes(it.rootSemanticsNode) }.firstOrNull {
-                            it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains(drag[1]) == true
+                            dragLabel != null && (
+                                it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains(dragLabel) == true ||
+                                    it.config.getOrNull(SemanticsProperties.Role) == androidx.compose.ui.semantics.Role.Tab &&
+                                    nodes(it).any { node ->
+                                        node.config.getOrNull(SemanticsProperties.Text)?.any { text -> text.text == dragLabel } == true
+                                    }
+                                )
                         }
                         target?.let {
                             dragStart = it.boundsInRoot.center
@@ -98,13 +121,18 @@ object Snapshot {
                         }
                     }
                     dragStart?.let { origin ->
-                        val progress = ((elapsed - drag[0].toLong()).toFloat() / 700f).coerceIn(0f, 1f)
+                        val dragElapsed = elapsed - drag[0].toLong()
+                        val progress = (dragElapsed.toFloat() / 700f).coerceIn(0f, 1f)
                         val point = origin + Offset(drag[2].toFloat(), drag[3].toFloat()) * progress
-                        scene.sendPointerEvent(if (progress < 1f) PointerEventType.Move else PointerEventType.Release, point,
-                            type = if (touch) PointerType.Touch else PointerType.Mouse,
-                            buttons = PointerButtons(isPrimaryPressed = progress < 1f),
-                            button = if (progress == 1f) PointerButton.Primary else null)
-                        dragEnded = progress == 1f
+                        val release = dragElapsed >= 700L + dragHold
+                        if (progress < 1f || release || !dragAtDestination) {
+                            scene.sendPointerEvent(if (release) PointerEventType.Release else PointerEventType.Move, point,
+                                type = if (touch) PointerType.Touch else PointerType.Mouse,
+                                buttons = PointerButtons(isPrimaryPressed = !release),
+                                button = if (release) PointerButton.Primary else null)
+                        }
+                        dragAtDestination = progress == 1f
+                        dragEnded = release
                     }
                 }
                 if (hover != null && !hovered && elapsed >= 800) {
@@ -144,4 +172,7 @@ object Snapshot {
         yield(root)
         for (child in root.children) yieldAll(nodes(child))
     }
+
+    private fun decodeLabel(label: String): String =
+        Regex("""\\u([0-9a-fA-F]{4})""").replace(label) { it.groupValues[1].toInt(16).toChar().toString() }
 }

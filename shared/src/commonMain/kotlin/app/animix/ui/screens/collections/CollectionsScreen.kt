@@ -64,7 +64,7 @@ fun CollectionsScreen(graph: AppGraph, navigator: Navigator, padding: PaddingVal
                 // The filters fold into one line of what is chosen; open, every genre of the catalog is there.
                 var open by rememberSaveable { mutableStateOf(false) }
                 var allGenres by rememberSaveable { mutableStateOf(false) }
-                val catalogGenres = rememberLoad(allGenres) { if (allGenres) graph.shikimori.genres().filter { !it.isDemographic }.map { it.title } else emptyList() }
+                val catalogGenres = rememberLoad(allGenres) { if (allGenres) graph.anime.genres().filter { !it.isDemographic }.map { it.title } else emptyList() }
                 val chosen = listOfNotNull(
                     filters.genres.joinToString(" + ").ifEmpty { null },
                     mapOf("tv" to "Сериалы", "movie" to "Фильмы", "short" to "OVA и спешлы")[filters.kind],

@@ -5,8 +5,9 @@ import app.animix.core.DiskStore
 import app.animix.data.library.ImportedTitle
 import app.animix.data.library.ListStatus
 import app.animix.data.shikimori.AnimeDto
-import app.animix.data.shikimori.ShikimoriApi
-import app.animix.data.shikimori.toAnime
+import app.animix.data.cache.ResponseCache
+import app.animix.data.mal.MalCatalog
+import app.animix.data.mal.MalEntry
 import app.animix.data.yummy.TitleMatcher
 import app.animix.data.yummy.YummyRepository
 import app.animix.model.Anime
@@ -153,12 +154,12 @@ data class MatchedRelease(val release: AnixartRelease, val anime: Anime?)
  *
  * Earlier versions demanded an exact name, so renamed seasons, punctuation and
  * transliteration differences were lost. Now every name Anixart has is compared with every
- * name Shikimori has (Russian, romaji, English, Japanese, synonyms) by word overlap, and the
+ * name MyAnimeList has (Russian, romaji, English, Japanese, synonyms) by word overlap, and the
  * first air date, format, episode count and studio confirm or reject the candidate.
- * Searches go in batches of aliased GraphQL queries to stay within Shikimori's limits.
+ * Requests are paced by the catalog client.
  */
 class AnixartMatcher(http: HttpClient, private val yummy: YummyRepository, private val store: DiskStore) {
-    private val shikimori = ShikimoriApi(http)
+    private val mal = MalCatalog(http, ResponseCache(store))
     private val lock = Mutex()
     private var cache: MutableMap<String, Anime>? = null
 
@@ -178,20 +179,25 @@ class AnixartMatcher(http: HttpClient, private val yummy: YummyRepository, priva
         for (pass in 0..1) {
             if (pending.isEmpty()) break
             val requests = pending.flatMap { release -> queriesFor(release, pass).map { release to it } }
-            val candidates = HashMap<Long, MutableList<AnimeDto>>()
+            val candidates = HashMap<Long, MutableList<MalEntry>>()
             for (chunk in requests.chunked(BATCH)) {
-                val results = retrying { shikimori.searchMany(chunk.map { it.second }) }
+                val results = chunk.map { (_, query) -> mal.matchTitles(query) }
                 chunk.zip(results).forEach { (pair, list) -> candidates.getOrPut(pair.first.id) { mutableListOf() } += list }
                 pending.forEach { release -> best(release, candidates[release.id].orEmpty())?.let { found.putIfAbsent(release.id, it) } }
                 onProgress(found.size, releases.size)
-                delay(350)
             }
             pending = pending.filter { it.id !in found }
         }
 
-        // Pass 3: titles only YummyAnime has (no Shikimori entry at all).
+        // Pass 3: try the Russian title on YummyAnime.
         for (release in pending) {
-            val hit = runCatching { yummy.searchOnlyOnYummy(release.titleRu.ifBlank { release.titleOriginal }) }.getOrDefault(emptyList())
+            val hit = try {
+                yummy.searchCatalog(release.titleRu.ifBlank { release.titleOriginal })
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                emptyList()
+            }
                 .firstOrNull { candidate ->
                     TitleMatcher.best(release.names, listOf(candidate.title, candidate.originalTitle)) >= 90 &&
                         (release.year == null || candidate.year == null || candidate.year == release.year)
@@ -212,30 +218,22 @@ class AnixartMatcher(http: HttpClient, private val yummy: YummyRepository, priva
         ImportedTitle(anime, match.release.list.status, match.release.episodesWatched)
     }
 
-    private suspend fun <T> retrying(block: suspend () -> T): T {
-        repeat(3) { attempt ->
-            try { return block() } catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { delay(1_500L * (attempt + 1)) }
-        }
-        return block()
-    }
-
-    private fun best(release: AnixartRelease, candidates: List<AnimeDto>): Anime? =
-        candidates.distinctBy { it.id }
-            .map { it to score(release, it) }
-            .filter { (_, score) -> score >= ACCEPT }
-            .maxByOrNull { it.second }
-            ?.first?.toAnime()
+    private fun best(release: AnixartRelease, candidates: List<MalEntry>): Anime? =
+        candidates.distinctBy { it.mal_id }.map { entry ->
+            val names = listOfNotNull(entry.title, entry.title_english, entry.title_japanese) + entry.title_synonyms
+            entry to scoreMatch(release, names, entry.date, entry.year ?: entry.date?.take(4)?.toIntOrNull(),
+                entry.type?.lowercase(), entry.episodes ?: 0, entry.studios.map { it.name })
+        }.filter { (_, score) -> score >= ACCEPT }.maxByOrNull { it.second }?.first?.toAnime()
 
     internal companion object {
         const val FILE = "anixart-matches.json"
-        // Shikimori allows a query complexity of 190; one search costs about 29.
         const val BATCH = 6
         const val ACCEPT = 70
         val serializer = MapSerializer(String.serializer(), Anime.serializer())
 
         /**
          * Pass 0 searches the original title only (one request slot per release keeps a long list
-         * within Shikimori's 90 requests a minute); pass 1 tries everything else for what is left.
+         * within the public catalog request budget); pass 1 tries everything else for what is left.
          */
         fun queriesFor(release: AnixartRelease, pass: Int): List<String> = when (pass) {
             0 -> listOf(release.titleOriginal.ifBlank { release.titleRu })
@@ -251,7 +249,7 @@ class AnixartMatcher(http: HttpClient, private val yummy: YummyRepository, priva
         /** «Title: Subtitle», «Title (TV-2)» and «Title 2nd Season» are searched by their main part too. */
         fun shorten(title: String): String = withoutMarkers(title.substringBefore(':').substringBefore(" - ").substringBefore('('))
 
-        /** Live-action dramas share names with anime but never have a Shikimori anime entry. */
+        /** Live-action dramas share names with anime but are outside the anime catalog. */
         fun isLiveAction(release: AnixartRelease) = release.category.lowercase().contains("дорам")
 
         private val kinds = mapOf(
@@ -267,15 +265,18 @@ class AnixartMatcher(http: HttpClient, private val yummy: YummyRepository, priva
          * 0..~170. A name match alone reaches 70 only when it is strong; the first air date,
          * format, episode count and studio lift or sink weaker ones.
          */
-        fun score(release: AnixartRelease, anime: AnimeDto): Int {
-            val names = listOfNotNull(anime.name, anime.russian, anime.english, anime.japanese) + anime.synonyms.orEmpty()
+        fun score(release: AnixartRelease, anime: AnimeDto): Int = scoreMatch(
+            release, listOfNotNull(anime.name, anime.russian, anime.english, anime.japanese) + anime.synonyms.orEmpty(),
+            anime.airedOn?.date, anime.airedOn?.year, anime.kind, anime.episodes, anime.studios.orEmpty().map { it.name },
+        )
+
+        private fun scoreMatch(release: AnixartRelease, names: List<String>, date: String?, year: Int?,
+            kind: String?, totalEpisodes: Int, studios: List<String>): Int {
             val targets = names.filter { it.isNotBlank() }
             // «TV-1» or «OVA» in the Anixart name must not sink a match; a stripped name counts a little less.
             val name = maxOf(TitleMatcher.best(release.names, targets), TitleMatcher.best(release.names.map(::withoutMarkers), targets) - 15)
             if (name < 35) return 0
             var score = name
-            val date = anime.airedOn?.date
-            val year = anime.airedOn?.year
             when {
                 release.startDate != null && date != null && release.startDate == date -> score += 45
                 release.year != null && year != null && release.year == year -> score += 15
@@ -284,11 +285,11 @@ class AnixartMatcher(http: HttpClient, private val yummy: YummyRepository, priva
                 release.year != null && year != null -> return 0
             }
             val expected = kinds.entries.firstOrNull { release.category.lowercase().contains(it.key) }?.value
-            if (expected != null && anime.kind != null) score += if (anime.kind in expected) 8 else if (expected.first() == "tv" && anime.kind == "ona") -2 else -10
+            if (expected != null && kind != null) score += if (kind in expected) 8 else if (expected.first() == "tv" && kind == "ona") -2 else -10
             val episodes = release.episodesTotal
-            if (episodes != null && anime.episodes > 0) score += if (episodes == anime.episodes) 10 else -6
+            if (episodes != null && totalEpisodes > 0) score += if (episodes == totalEpisodes) 10 else -6
             val studio = release.studio.lowercase()
-            if (studio.isNotBlank() && anime.studios.orEmpty().any { it.name.isNotBlank() && studio.contains(it.name.lowercase()) }) score += 8
+            if (studio.isNotBlank() && studios.any { it.isNotBlank() && studio.contains(it.lowercase()) }) score += 8
             return score
         }
     }

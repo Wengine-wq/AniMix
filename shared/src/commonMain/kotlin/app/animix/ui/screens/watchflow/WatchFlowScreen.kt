@@ -387,7 +387,7 @@ private fun FlowSessionScreen(graph: AppGraph, navigator: Navigator, padding: Pa
                     title = "${item.anime.title} · Серия ${item.episode.number}",
                     subtitle = "Сессия просмотра · ${item.studio} · осталось ${flowCountdown(state.remainingMs)}",
                     skips = { duration ->
-                        val fetched = graph.skips.plan(item.anime, item.episode, duration)
+                        val fetched = graph.skips.plan(item.anime, item.episode, duration, includeEstimates = false)
                         flowSkipPlan(item.copy(episode = item.episode.copy(opening = fetched.opening, ending = fetched.ending)),
                             duration?.times(1000)?.toLong() ?: item.durationMs)
                     },
@@ -450,10 +450,6 @@ private fun FlowFinishedScreen(graph: AppGraph, navigator: Navigator, padding: P
     FlowColumn(padding) {
         PageHeader("Сессия просмотра", { navigator.back() })
         Spacer(Modifier.height(32.dp))
-        if (state.finish == FlowFinish.QueueCompleted) {
-            AniMixMascot(Modifier.size(width = 136.dp, height = 176.dp).align(Alignment.CenterHorizontally), pose = MascotPose.Happy)
-            Spacer(Modifier.height(20.dp))
-        }
         Txt("Сессия завершена", AniMixTheme.type.title)
         Spacer(Modifier.height(12.dp))
         Txt(when (state.finish) {

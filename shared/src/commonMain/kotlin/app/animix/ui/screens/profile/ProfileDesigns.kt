@@ -60,9 +60,14 @@ fun profileDesign(id: String?): ProfileDesign? = ProfileDesign.entries.firstOrNu
 private class DesignInk(val accent: Color, val start: Color, val end: Color, val ink: Color)
 
 @Composable
-private fun designInk(): DesignInk {
+private fun designInk(design: ProfileDesign): DesignInk {
     val colors = AniMixTheme.colors
-    return DesignInk(colors.accent, colors.gradientStart, colors.gradientEnd, colors.textPrimary)
+    if (colors.isDark) return DesignInk(colors.accent, colors.gradientStart, colors.gradientEnd, colors.textPrimary)
+    return when (design) {
+        ProfileDesign.Sakura -> DesignInk(Color(0xFFA84F83), Color(0xFFBD618F), Color(0xFF8F427D), colors.textPrimary)
+        ProfileDesign.Stars -> DesignInk(Color(0xFF665382), Color(0xFF8067A1), Color(0xFF466F9B), colors.textPrimary)
+        ProfileDesign.Waves, ProfileDesign.Neon -> DesignInk(colors.accent, colors.accent, colors.accentStrong, colors.textPrimary)
+    }
 }
 
 /**
@@ -99,7 +104,7 @@ fun ProfileDesignLayer(design: ProfileDesign?, modifier: Modifier, animated: Boo
     /** Drawn over one's own banner photo: lighter at the top, where faces usually are, full by the lower edge. */
     overPhoto: Boolean = false) {
     if (design == null) return
-    val ink = designInk()
+    val ink = designInk(design)
     val clock = rememberDesignClock(animated)
     Canvas(modifier) {
         val t = clock.value
@@ -320,7 +325,7 @@ private fun DrawScope.neon(ink: DesignInk, t: Float, mask: (Float) -> Float) {
 @Composable
 fun ProfileFrameLayer(design: ProfileDesign?, modifier: Modifier, animated: Boolean = false) {
     if (design == null) return
-    val ink = designInk()
+    val ink = designInk(design)
     val clock = rememberDesignClock(animated)
     Box(modifier) {
         Canvas(Modifier.matchParentSize()) {

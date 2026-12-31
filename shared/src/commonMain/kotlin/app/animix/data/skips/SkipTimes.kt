@@ -24,6 +24,7 @@ import kotlinx.serialization.builtins.serializer
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
+import kotlin.math.roundToLong
 
 /** One opening or ending submitted to AniSkip, with the length of the release it was timed on. */
 @Serializable
@@ -61,13 +62,13 @@ class SkipTimes(
     }
 
     /** Ranges for [episode], from the network when possible and from the device otherwise. */
-    suspend fun plan(anime: Anime, episode: Episode, durationSeconds: Double?): SkipPlan {
+    suspend fun plan(anime: Anime, episode: Episode, durationSeconds: Double?, includeEstimates: Boolean = true): SkipPlan {
         val known = SkipPlan(episode.opening, episode.ending)
         if (known.opening != null && known.ending != null) return known
         val stored = fetch(anime, episode.number)
-        val opening = known.opening ?: stored?.openings?.bestFor(durationSeconds)
-        val ending = known.ending ?: stored?.endings?.bestFor(durationSeconds)
-        if (opening != null && ending != null) return SkipPlan(opening, ending)
+        val opening = known.opening ?: stored?.openings?.bestFor(durationSeconds, precise = !includeEstimates)
+        val ending = known.ending ?: stored?.endings?.bestFor(durationSeconds, precise = !includeEstimates)
+        if (!includeEstimates || (opening != null && ending != null)) return SkipPlan(opening, ending)
         // Not timed for this episode: borrow from the same title's neighbours, which nearly always
         // share the opening's place and the ending's distance from the end.
         val neighbours = neighbours(anime, episode.number)
@@ -190,18 +191,21 @@ internal fun inferEnding(neighbours: List<EpisodeSkips>, durationSeconds: Double
 }
 
 /** Shikimori ids are MyAnimeList ids, which AniSkip is keyed by. */
-private val Anime.hasMalId: Boolean get() = source == AnimeSource.Shikimori && id > 0
+private val Anime.hasMalId: Boolean get() = source == AnimeSource.MyAnimeList && id > 0
 
 /**
  * The submission timed on a release closest in length to the one playing.
  * Times from a release more than 15 s longer or shorter would land in the wrong place.
  */
-internal fun List<TimedSkip>.bestFor(durationSeconds: Double?): SkipRange? {
+internal fun List<TimedSkip>.bestFor(durationSeconds: Double?, precise: Boolean = false): SkipRange? {
     val candidates = if (durationSeconds == null || durationSeconds <= 0) this
     else filter { it.episodeLength == null || abs(it.episodeLength - durationSeconds) <= 15 }
         .sortedBy { skip -> skip.episodeLength?.let { abs(it - durationSeconds) } ?: 15.0 }
     val best = candidates.firstOrNull() ?: return null
+    val endTime = durationSeconds?.takeIf { it > 0 }?.let { minOf(best.end, it) } ?: best.end
     val start = floor(best.start).toInt()
-    val end = ceil(durationSeconds?.takeIf { it > 0 }?.let { minOf(best.end, it) } ?: best.end).toInt()
-    return if (end > start) SkipRange(start, end - start) else null
+    val end = ceil(endTime).toInt()
+    if (endTime <= best.start || end <= start) return null
+    return if (precise) SkipRange(start, end - start, (best.start * 1000).roundToLong(), (endTime * 1000).roundToLong())
+        else SkipRange(start, end - start)
 }

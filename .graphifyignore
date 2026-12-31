@@ -1,5 +1,6 @@
 # Index the application and its tests. The paused server and separate promo project have their own scope.
 server/
+client/
 animix-promo-remotion/
 design/
 scripts/

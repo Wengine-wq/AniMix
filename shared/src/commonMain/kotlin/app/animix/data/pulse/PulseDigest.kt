@@ -24,7 +24,7 @@ class PulseDigest(private val shikimori: ShikimoriRepository, private val recomm
     suspend fun build(): WeeklyDigest = coroutineScope {
         val data = library.state.value
         val watching = data.entries.values.filter { it.status == ListStatus.Watching || it.status == ListStatus.OnHold }.map { it.anime }
-        val cards = async { safe { shikimori.byIds(watching.filter { it.source == AnimeSource.Shikimori }.map { it.id }) }.associateBy { it.key } }
+        val cards = async { safe { shikimori.byIds(watching.filter { it.source == AnimeSource.MyAnimeList }.map { it.id }) }.associateBy { it.key } }
         val taste = data.tasteGenres().take(2).map { it.first }
         val ongoing = async {
             safe {

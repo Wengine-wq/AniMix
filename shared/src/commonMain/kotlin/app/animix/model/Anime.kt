@@ -25,7 +25,7 @@ enum class AnimeStatus(val label: String) {
 
     companion object {
         fun from(raw: String?): AnimeStatus = when (raw?.lowercase()) {
-            "anons" -> Announced
+            "anons", "announcement" -> Announced
             "ongoing" -> Ongoing
             "released" -> Released
             else -> Unknown
@@ -33,9 +33,12 @@ enum class AnimeStatus(val label: String) {
     }
 }
 
-/** Where a catalog entry comes from. Shikimori is the base; YummyAnime fills in what Shikimori lacks. */
 @Serializable
-enum class AnimeSource { Shikimori, Yummy }
+enum class AnimeSource {
+    // Keep the 1.6 wire value for saved profiles, downloads and Horizon Link.
+    @kotlinx.serialization.SerialName("Shikimori") MyAnimeList,
+    Yummy,
+}
 
 /** A catalog entry, as shown in lists and grids. [id] is the id within its [source]. */
 @Serializable
@@ -52,14 +55,15 @@ data class Anime(
     val episodesAired: Int,
     val year: Int?,
     val genres: List<String>,
-    val source: AnimeSource = AnimeSource.Shikimori,
+    val source: AnimeSource = AnimeSource.MyAnimeList,
 ) {
     /** Unique across sources; use for list keys and storage. */
     val key: String get() = if (source == AnimeSource.Yummy) "y$id" else "s$id"
+    val malId: Int? get() = id.takeIf { source == AnimeSource.MyAnimeList && it > 0 }
 
     companion object {
         /** An entry known only by id, filled in once its details load. */
-        fun placeholder(id: Int, source: AnimeSource = AnimeSource.Shikimori) = Anime(
+        fun placeholder(id: Int, source: AnimeSource = AnimeSource.MyAnimeList) = Anime(
             id = id, title = "", originalTitle = "", englishTitle = null, posterUrl = null, score = null,
             kind = AnimeKind.Other, status = AnimeStatus.Unknown, episodes = 0, episodesAired = 0, year = null, genres = emptyList(), source = source,
         )
@@ -72,6 +76,13 @@ data class Anime(
             episodes > 0 -> episodes
             else -> episodesAired
         }
+}
+
+internal fun String.hasRussianTitle(): Boolean = any { it in 'А'..'я' || it == 'Ё' || it == 'ё' }
+
+internal fun Anime.withRussianTitle(vararg titles: String?): Anime {
+    val localized = titles.firstOrNull { it?.hasRussianTitle() == true } ?: return this
+    return if (title == localized) this else copy(title = localized)
 }
 
 @Serializable
@@ -119,7 +130,7 @@ data class NewsItem(
 )
 
 @Serializable
-data class Genre(val id: String, val title: String, val isDemographic: Boolean)
+data class Genre(val id: String, val title: String, val isDemographic: Boolean, val isTheme: Boolean = false)
 
 /** A Shikimori news topic or generated event of one anime. [event]: anons, ongoing, released, episode; null for written news. */
 @Serializable

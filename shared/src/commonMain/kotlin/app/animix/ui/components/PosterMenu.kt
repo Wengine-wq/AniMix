@@ -144,18 +144,17 @@ fun PosterMenuHost(state: PosterMenuState, actions: PosterActions, topInset: Dp,
             Column(
                 Modifier.width(236.dp)
                     .dropShadow(shape, Shadow(radius = 28.dp, color = Color.Black.copy(alpha = if (colors.isDark) 0.4f else 0.14f), offset = DpOffset(0.dp, 12.dp)))
-                    .glass(shape, tint = 1f, radius = 32.dp, lens = true)
+                    .glass(shape, tint = if (colors.isDark) 0.82f else 0.95f, radius = 8.dp, lens = true)
                     // The card swallows taps between its rows instead of letting them close the menu.
                     .pointerInput(Unit) { detectTapGestures { } }
                     .semantics { contentDescription = "Действия с тайтлом" }
                     .padding(6.dp),
             ) {
                 Column(Modifier.padding(start = 10.dp, end = 10.dp, top = 8.dp, bottom = 8.dp)) {
-                    Txt(current.anime.title, AniMixTheme.type.label, maxLines = 1)
+                    Txt(current.anime.title, AniMixTheme.type.label, maxLines = 2)
                     Txt(current.anime.metaLine(), AniMixTheme.type.micro, maxLines = 1, modifier = Modifier.padding(top = 2.dp))
                 }
-                Box(Modifier.fillMaxWidth().padding(horizontal = 10.dp).height(1.dp).background(colors.outline))
-                Spacer(Modifier.height(4.dp))
+                Spacer(Modifier.height(6.dp))
                 val act = { action: (Anime) -> Unit -> { action(current.anime); dismiss() } }
                 MenuRow(AniMixIcons.Play, if (entry?.episodePositions?.values?.any { it > 0 } == true) "Продолжить" else "Смотреть", accent = true, onClick = act(actions.watch))
                 if (entry?.status == null) MenuRow(AniMixIcons.Bookmark, "Запланировать", onClick = act(actions.plan))

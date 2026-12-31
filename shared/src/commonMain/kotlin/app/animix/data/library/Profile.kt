@@ -14,7 +14,7 @@ data class ProfileMedia(
     val url: String? = null,
 ) {
     fun imageModel(): String? {
-        val file = localFileName?.takeIf { it.matches(Regex("[A-Za-z0-9_-]+\\.png")) }
+        val file = localFileName?.takeIf { it.matches(Regex("[A-Za-z0-9_-]+\\.(png|jpg)")) }
             ?.let { Path(Platform.dataDir, "profile-media", it) }
         return if (file != null && SystemFileSystem.exists(file)) file.toString()
             else url?.takeIf { it.startsWith("https://") || it.startsWith("http://") }

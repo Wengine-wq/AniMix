@@ -19,8 +19,10 @@ internal object SettingsPreferences {
     private val flags = listOf("skipOpenings", "skipEndings", "autoNextEpisode", "autoNextAsked", "favoritesLast",
         "smartConnection", "trafficSaver", "animationsEnabled", "batterySaver", "fillScreen", "ambientGlow", "experimentalPulse", "experimentalPicks", "reviewMusicEnabled",
         "notifyNewEpisodes", "notifyDubbing", "experimentalCollections", "liquidGlass", "staticGlint")
-    private val strings = listOf("preferredDubbing", "preferredQuality", "downloadQuality", "dismissedUpdate", "playerMode", "appIcon", "pulseReadWeek")
+    private val strings = listOf("preferredDubbing", "preferredQuality", "downloadQuality", "dismissedUpdate", "dismissedWhatsNew",
+        "playerMode", "appIcon", "pulseReadWeek", "catalogSource")
     private val floats = listOf("playbackSpeed")
+    private val ints = listOf("wifiDownloadSlots", "mobileDownloadSlots", "winterThemeYear")
 
     fun decode(preferences: Preferences): Settings {
         // Explicit preference types; the nested dubbing map remains a JSON string.
@@ -33,6 +35,9 @@ internal object SettingsPreferences {
                 put(name, kotlinx.serialization.json.JsonPrimitive(it))
             }
             for (name in floats) preferences[floatPreferencesKey(name)]?.let {
+                put(name, kotlinx.serialization.json.JsonPrimitive(it))
+            }
+            for (name in ints) preferences[intPreferencesKey(name)]?.let {
                 put(name, kotlinx.serialization.json.JsonPrimitive(it))
             }
             preferences[dubbings]?.let { put("dubbingByAnime", AppJson.parseToJsonElement(it)) }
@@ -56,6 +61,11 @@ internal object SettingsPreferences {
                 else this[stringPreferencesKey(name)] = (value as kotlinx.serialization.json.JsonPrimitive).content
             }
             for (name in floats) this[floatPreferencesKey(name)] = (json.getValue(name) as kotlinx.serialization.json.JsonPrimitive).content.toFloat()
+            for (name in ints) {
+                val key = intPreferencesKey(name)
+                val value = (json[name] as? kotlinx.serialization.json.JsonPrimitive)?.content?.toIntOrNull()
+                if (value == null) remove(key) else this[key] = value
+            }
             this[dubbings] = AppJson.encodeToString<Map<String, String>>(settings.dubbingByAnime)
             this[searches] = AppJson.encodeToString<List<String>>(settings.recentSearches)
         }

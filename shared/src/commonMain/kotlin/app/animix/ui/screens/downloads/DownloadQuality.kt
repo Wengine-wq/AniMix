@@ -29,7 +29,7 @@ fun DownloadQualityDialog(current: String?, onPick: (String) -> Unit, onDismiss:
     Dialog(onDismissRequest = onDismiss) {
         Column(
             Modifier.widthIn(max = 380.dp).clip(AniMixTheme.shapes.large).background(colors.surfaceRaised)
-                .rim(AniMixTheme.shapes.large, accent = false).padding(20.dp),
+                .padding(20.dp),
         ) {
             Txt("Качество загрузок", AniMixTheme.type.heading)
             Spacer(Modifier.height(4.dp))
@@ -49,7 +49,6 @@ fun DownloadQualityOptions(current: String?, onPick: (String) -> Unit) {
             Row(
                 Modifier.fillMaxWidth().clip(AniMixTheme.shapes.medium)
                     .background(if (selected) colors.accentSoft else colors.chip)
-                    .rim(AniMixTheme.shapes.medium, accent = selected)
                     .clickable { onPick(quality) }
                     .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,

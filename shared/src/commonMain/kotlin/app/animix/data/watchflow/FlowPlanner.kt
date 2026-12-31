@@ -59,7 +59,7 @@ class FlowPlanner(
             }
             val duration = episode.durationSeconds?.takeIf { it > 0 }?.times(1000L) ?: source.fallbackDurationMs
             val plan = if ((options.skipOpenings && episode.opening == null) || (options.skipEndings && episode.ending == null)) {
-                withTimeoutOrNull(2500) { skips.plan(anime, episode, duration / 1000.0) }
+                withTimeoutOrNull(2500) { skips.plan(anime, episode, duration / 1000.0, includeEstimates = false) }
             } else null
             val enriched = episode.copy(opening = plan?.opening ?: episode.opening, ending = plan?.ending ?: episode.ending)
             val savedPosition = library.state.value.entry(anime)?.episodePositions?.get(episode.number) ?: 0

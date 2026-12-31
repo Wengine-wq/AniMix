@@ -7,6 +7,7 @@ import app.animix.model.Anime
 import app.animix.model.Episode
 import app.animix.model.SkipRange
 import app.animix.ui.player.resumePositionMs
+import app.animix.ui.player.playerSeekStep
 import app.animix.ui.player.skipTarget
 import app.animix.ui.player.watchedFromMs
 import app.animix.ui.screens.detail.closestEpisode
@@ -14,6 +15,21 @@ import app.animix.ui.screens.detail.resumeEpisode
 import kotlin.test.*
 
 class PlayerSkipTest {
+    @Test fun consecutiveTapsReportActualDistanceAndStartOverInTheOtherDirection() {
+        val first = playerSeekStep(30_000, 55_300, 10, null)
+        val second = playerSeekStep(first.targetMs, 55_300, 10, first)
+        val last = playerSeekStep(second.targetMs, 55_300, 10, second)
+        assertEquals(55_300L, last.targetMs)
+        assertEquals(25_300L, last.deltaMs)
+        assertEquals(last, playerSeekStep(last.targetMs, 55_300, 10, last))
+        val reverse = playerSeekStep(last.targetMs, 55_300, -10, last)
+        assertEquals(45_300L, reverse.targetMs)
+        assertEquals(-10_000L, reverse.deltaMs)
+        val start = playerSeekStep(2_250, 55_300, -10, null)
+        assertEquals(0L, start.targetMs)
+        assertEquals(-2_250L, start.deltaMs)
+    }
+
     @Test fun skipOnlyAppliesInsideTheDeclaredRange() {
         val opening = SkipRange(10, 90)
         assertNull(skipTarget(9999, opening))
@@ -49,6 +65,11 @@ class PlayerSkipTest {
         assertNull(listOf(TimedSkip(13.9, 123.8, 1430.7)).bestFor(1200.0))
         assertEquals(SkipRange(1370, 88), listOf(TimedSkip(1370.0, 1460.0, 1471.0)).bestFor(1458.0))
         assertEquals(SkipRange(13, 111), skips.drop(1).bestFor(null))
+        val precise = skips.bestFor(1431.0, precise = true)
+        assertNull(skipTarget(13_899, precise))
+        assertEquals(123_800L, skipTarget(13_900, precise))
+        assertEquals(123_800L, skipTarget(123_799, precise))
+        assertNull(skipTarget(123_800, precise))
     }
 
     @Test fun watchStartsWhereTheViewerStopped() {

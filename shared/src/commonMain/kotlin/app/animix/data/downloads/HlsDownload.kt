@@ -25,6 +25,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.io.buffered
 import kotlinx.io.files.SystemFileSystem
 import kotlinx.io.readString
+import kotlin.time.TimeSource
 
 internal class SourceExpired : Exception()
 internal data class HlsResource(val url: String, val filename: String)
@@ -129,7 +130,8 @@ class HlsDownload(
         return HlsPlan(manifests, resources, video.second)
     }
 
-    suspend fun download(stream: ResolvedStream, id: String, quality: String, progress: (Int, Int, Long, Boolean) -> Unit): String = withContext(Dispatchers.IO) {
+    suspend fun download(stream: ResolvedStream, id: String, quality: String, onFileSize: (Long?) -> Unit = {},
+        progress: (Int, Int, Long, Boolean) -> Unit): String = withContext(Dispatchers.IO) {
         val targetHeight = Regex("[0-9]+").find(quality)?.value?.toIntOrNull()
         val renditions = stream.qualities.entries.mapNotNull { entry -> Regex("[0-9]+").find(entry.key)?.value?.toIntOrNull()?.let { it to entry.value } }
         val fallback = if (targetHeight == null) renditions.maxByOrNull { it.first } else
@@ -139,7 +141,7 @@ class HlsDownload(
         files.mkdir("work/$id")
         val output = "$id.mp4"
         if (httpUrlOrNull(url)?.encodedPath?.lowercase()?.endsWith(".mp4") == true) {
-            transfer(url, stream.headers, "work/$id/video.mp4") { bytes -> progress(0, 1, bytes, false) }
+            transfer(url, stream.headers, "work/$id/video.mp4", onFileSize) { bytes -> progress(0, 1, bytes, false) }
             files.move("work/$id/video.mp4", output)
             files.deleteTree("work/$id")
             progress(1, 1, files.size(output), false)
@@ -151,11 +153,16 @@ class HlsDownload(
         if (oldFingerprint != null && oldFingerprint != fingerprint) { files.deleteTree("work/$id"); files.mkdir("work/$id") }
         files.write("work/$id/plan.txt", fingerprint)
         plan.manifests.forEach { (name, content) -> files.write("work/$id/$name", content) }
-        var downloaded = 0L
-        var finished = 0
+        val saved = plan.resources.associateWith { resource -> files.exists("work/$id/${resource.filename}") }
+        val bytesByResource = saved.mapValues { (resource, done) ->
+            files.size("work/$id/${resource.filename}" + if (done) "" else ".part")
+        }.toMutableMap()
+        var downloaded = bytesByResource.values.sum()
+        var finished = saved.values.count { it }
+        progress(finished, plan.resources.size, downloaded, false)
         val counters = Mutex()
         val queue = Channel<HlsResource>(Channel.UNLIMITED)
-        plan.resources.forEach { queue.trySend(it) }
+        saved.forEach { (resource, done) -> if (!done) queue.trySend(resource) }
         queue.close()
         // Several parts at once: each one is its own resumable file, so order does not matter.
         coroutineScope {
@@ -164,10 +171,17 @@ class HlsDownload(
                 launch {
                     try { for (item in queue) {
                         val path = "work/$id/${item.filename}"
-                        transfer(item.url, stream.headers, path) { }
+                        transfer(item.url, stream.headers, path) { bytes ->
+                            counters.withLock {
+                                downloaded += bytes - bytesByResource.getValue(item)
+                                bytesByResource[item] = bytes
+                                progress(finished, plan.resources.size, downloaded, false)
+                            }
+                        }
                         val size = files.size(path)
                         counters.withLock {
-                            downloaded += size
+                            downloaded += size - bytesByResource.getValue(item)
+                            bytesByResource[item] = size
                             finished++
                             progress(finished, plan.resources.size, downloaded, false)
                         }
@@ -203,7 +217,8 @@ class HlsDownload(
         output
     }
 
-    private suspend fun transfer(url: String, requestHeaders: Map<String, String>, target: String, progress: (Long) -> Unit) {
+    private suspend fun transfer(url: String, requestHeaders: Map<String, String>, target: String,
+        onFileSize: (Long?) -> Unit = {}, progress: suspend (Long) -> Unit) {
         if (files.exists(target)) { progress(files.size(target)); return }
         val part = "$target.part"
         var offset = files.size(part)
@@ -219,6 +234,7 @@ class HlsDownload(
             if (response.status.value in setOf(401, 403)) throw SourceExpired()
             val contentRange = response.headers[HttpHeaders.ContentRange]
             if (response.status.value == 416 && contentRange?.substringAfterLast('/')?.toLongOrNull() == offset && offset > 0) {
+                onFileSize(offset)
                 files.move(part, target); files.delete("$target.etag"); progress(offset); return@execute
             }
             check(response.status.value in setOf(200, 206)) { "Не удалось скачать часть видео (${response.status.value})." }
@@ -230,18 +246,26 @@ class HlsDownload(
             response.headers[HttpHeaders.ETag]?.let { files.write("$target.etag", it) }
             val channel = response.bodyAsChannel()
             val expected = response.headers[HttpHeaders.ContentLength]?.toLongOrNull()?.let { offset + it }
+            val resourceBytes = if (response.status.value == 206) contentRange?.substringAfterLast('/')?.toLongOrNull() else expected
+            onFileSize(resourceBytes?.takeIf { it > 0 })
             SystemFileSystem.sink(files.path(part), append = offset > 0).buffered().use { sink ->
                 var count = offset
+                var reported = TimeSource.Monotonic.markNow()
+                progress(offset)
                 while (true) {
                     currentCoroutineContext().ensureActive()
                     val block = channel.readBuffer(65536L)
                     if (block.size == 0L) break
                     count += block.size
                     sink.write(block, block.size)
-                    progress(count)
+                    if (reported.elapsedNow().inWholeMilliseconds >= 250) {
+                        progress(count)
+                        reported = TimeSource.Monotonic.markNow()
+                    }
                 }
                 check(expected == null || expected == count) { "Источник прервал передачу части видео." }
                 check(count > 0) { "Источник вернул пустой файл." }
+                progress(count)
             }
             files.move(part, target)
             files.delete("$target.etag")

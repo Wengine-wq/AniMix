@@ -21,6 +21,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
@@ -35,24 +36,11 @@ import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.blur.HazeBlurStyle
 import dev.chrisbanes.haze.blur.HazeColorEffect
 import dev.chrisbanes.haze.blur.hazeBlur
-import dev.chrisbanes.haze.ExperimentalHazeApi
-import dev.chrisbanes.haze.glass.GlassOptics
-import dev.chrisbanes.haze.glass.GlassStyle
-import dev.chrisbanes.haze.glass.OpticalSizeValue
-import dev.chrisbanes.haze.glass.RefractionProfile
-import dev.chrisbanes.haze.glass.hazeGlass
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.unit.IntSize
-import com.skydoves.cloudy.LiquidGlassGlow
-import com.skydoves.cloudy.LiquidGlassLight
-import com.skydoves.cloudy.liquidGlass
-import androidx.compose.ui.Alignment
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.graphics.drawscope.Stroke
 
 /** The backdrop that glass surfaces blur. Screens draw into it; bars and overlays read from it. */
 val LocalHaze = staticCompositionLocalOf<HazeState?> { null }
@@ -70,23 +58,18 @@ val LocalHaze = staticCompositionLocalOf<HazeState?> { null }
  * readable. Only small floating pieces are lenses (the navigation bar, round buttons over a page, a
  * menu); on a system without shader effects a lens is the same frosted glass as everything else.
  */
-@OptIn(ExperimentalHazeApi::class)
 @Composable
 fun Modifier.glass(shape: Shape, tint: Float = 0.62f, radius: Dp = 28.dp, backdrop: Boolean = true, source: HazeState? = null,
     lens: Boolean = false, interaction: MutableInteractionSource? = null): Modifier {
     val colors = AniMixTheme.colors
+    if (!backdrop) return clip(shape).background(colors.surfaceRaised)
     if (LocalUiPerformance.current.batterySaver) return clip(shape).background(colors.surface).rim(shape, accent = false)
     // Controls inside the scrolling content can't blur the layer they belong to; they use a translucent fill.
-    val haze = (source ?: LocalHaze.current).takeIf { backdrop }
+    val haze = source ?: LocalHaze.current
     val base = softShadow(shape).clip(shape)
-    if (lens && haze != null && shape is RoundedCornerShape && LocalUiPerformance.current.liquid && app.animix.core.Platform.refractiveGlass) {
-        val interactive = interaction != null && LocalUiPerformance.current.animations
-        val style = remember(colors, shape, tint, radius, interactive) { lensStyle(colors, shape, tint, radius, interactive) }
-        return base.hazeGlass(
-            HazeInput.Sources(haze), style,
-            performanceMode = dev.chrisbanes.haze.HazePerformanceMode.Balanced,
-            interactionSource = interaction.takeIf { interactive },
-        ).rim(shape, accent = false)
+    if (lens && LocalUiPerformance.current.liquid && !LocalRecordedPage.current) {
+        platformLiquidGlass(shape, colors.surface.copy(alpha = tint * 0.55f), radius * 0.45f,
+            interaction = interaction, insideBackdrop = source != null)?.let { return it }
     }
     val surface = if (haze != null) {
         base.hazeBlur(
@@ -104,77 +87,57 @@ fun Modifier.glass(shape: Shape, tint: Float = 0.62f, radius: Dp = 28.dp, backdr
     return surface.liquidSheen(0.25f).rim(shape, accent = false)
 }
 
-/** The floating navigation pill uses a Cloudy lens over the same themed backdrop as other glass. */
+/** Navigation samples the real content layer through the platform's glass renderer. */
 @Composable
-fun Modifier.navigationGlass(tint: Float = 0.7f, radius: Dp = 28.dp): Modifier {
-    val shape = AniMixTheme.shapes.pill
-    val haze = LocalHaze.current
-    val performance = LocalUiPerformance.current
-    if (haze == null || !performance.liquid || !app.animix.core.Platform.refractiveGlass) {
-        return glass(shape, tint = tint, radius = radius, lens = true)
-    }
+fun Modifier.navigationGlass(shape: Shape = AniMixTheme.shapes.pill): Modifier {
     val colors = AniMixTheme.colors
-    var size by remember { mutableStateOf(IntSize.Zero) }
-    val cloudyLight = remember { LiquidGlassLight(DefaultGlassLight) }
-    val lens = if (size.width > 0 && size.height > 0) {
-        Modifier.liquidGlass(
-            lensCenter = Offset(size.width / 2f, size.height / 2f),
-            lensSize = Size(size.width.toFloat(), size.height.toFloat()),
-            cornerRadius = size.height / 2f,
-            refraction = 0.18f,
-            curve = 0.25f,
-            dispersion = 0.015f,
-            light = cloudyLight,
-            glow = LiquidGlassGlow(intensity = 0.22f, sharpness = 0.4f),
-        )
-    } else Modifier
-    return softShadow(shape).clip(shape).onSizeChanged { size = it }.then(lens).hazeBlur(
-        input = HazeInput.Sources(haze),
-        style = HazeBlurStyle {
-            blurRadius(radius * 0.4f)
-            backgroundColor(colors.background)
-            noiseFactor(0.04f)
-            colorEffects(listOf(HazeColorEffect.tint(colors.surface.copy(alpha = tint))))
-        },
-    ).rim(shape, accent = false)
+    val tint = colors.surface.copy(alpha = if (colors.isDark) 0.36f else 0.48f)
+    return platformLiquidGlass(shape, tint, 1.2.dp, navigationRail = true)
+        ?: glass(shape, tint = 0.48f, radius = 20.dp)
 }
 
-/**
- * The optics of a [glass] lens. Every value that depends on light or dark is written here from the app's
- * own theme: the library's defaults follow the system theme, which AniMix themes do not.
- */
-@OptIn(ExperimentalHazeApi::class)
-private fun lensStyle(colors: app.animix.ui.theme.AniMixColors, shape: RoundedCornerShape, tint: Float, radius: Dp, interactive: Boolean): GlassStyle = GlassStyle {
-    shape(shape)
-    optics(GlassOptics(
-        refractionStrength = 0.8f,
-        refractionHeightFraction = 0.18f,
-        refractionDisplacement = 44.dp,
-        depth = OpticalSizeValue.Fixed(1f),
-        // Less blur than frosted glass: the bend at the edge has to stay readable as a bend.
-        blurRadius = OpticalSizeValue.Fixed(radius * 0.4f),
-        refractionDetailIntensity = 0.3f,
-        refractionProfile = RefractionProfile.Edge(22.dp),
-    ))
-    lightPosition(Alignment.TopStart)
-    backgroundColor(colors.background)
-    tint(colors.surface.copy(alpha = (tint * 0.8f).coerceAtMost(1f)))
-    specularIntensity(if (colors.isDark) 0.34f else 0.5f)
-    edgeShadow(Color.Black.copy(alpha = if (colors.isDark) 0.3f else 0.1f))
-    ambientResponse(if (colors.isDark) 0.08f else 0.15f)
-    contrast(if (colors.isDark) 0.06f else 0f)
-    whitePoint(if (colors.isDark) -0.12f else 0.3f)
-    chromaMultiplier(if (colors.isDark) 1.15f else 1.3f)
-    chromaticAberrationStrength(0.03f)
-    if (interactive) {
-        hovered { lightingIntensity(0.35f) }
-        focused { lightingIntensity(0.35f) }
-        pressed {
-            lightingIntensity(1f)
-            refractionMultiplier(1.08f)
-            whitePointDelta(0.04f)
+@Composable
+internal fun Modifier.navigationSelection(shape: Shape = AniMixTheme.shapes.pill, lift: (() -> Float)? = null): Modifier {
+    val colors = AniMixTheme.colors
+    val liquid = LocalUiPerformance.current.liquid
+    val fill = if (liquid) colors.accent.copy(alpha = if (colors.isDark) 0.19f else 0.14f)
+        else colors.accentSoft
+    if (!liquid || lift == null) return background(fill, shape)
+    return drawWithCache {
+        val radius = CornerRadius(size.minDimension / 2f)
+        val edgeShade = Color.Black.copy(alpha = if (colors.isDark) 0.48f else 0.15f)
+        val bevel = Brush.verticalGradient(
+            0f to edgeShade, 0.13f to Color.Transparent, 0.85f to Color.Transparent, 1f to edgeShade,
+        )
+        val rim = Brush.linearGradient(
+            0f to Color.White.copy(alpha = if (colors.isDark) 0.36f else 0.88f),
+            0.36f to colors.accent.copy(alpha = 0.14f),
+            0.70f to Color.Black.copy(alpha = if (colors.isDark) 0.50f else 0.24f),
+            1f to Color.White.copy(alpha = if (colors.isDark) 0.31f else 0.75f),
+            end = Offset(size.width * 0.88f, size.height),
+        )
+        val stroke = 1.dp.toPx()
+        val rimInset = Offset(stroke / 2f, stroke / 2f)
+        val rimSize = Size((size.width - stroke).coerceAtLeast(0f), (size.height - stroke).coerceAtLeast(0f))
+        val rimRadius = CornerRadius((radius.x - stroke / 2f).coerceAtLeast(0f))
+        onDrawBehind {
+            val raised = lift().coerceIn(0f, 1f)
+            drawRoundRect(fill.copy(alpha = fill.alpha * (1f - 0.83f * raised)), cornerRadius = radius)
+            if (raised > 0.01f) {
+                drawRoundRect(bevel, cornerRadius = radius, alpha = raised)
+                drawRoundRect(rim, topLeft = rimInset, size = rimSize, cornerRadius = rimRadius,
+                    alpha = raised, style = Stroke(stroke))
+            }
         }
     }
+}
+
+/** A small translucent control inside a recorded page. This surface draws no backdrop of its own. */
+@Composable
+internal fun Modifier.controlGlass(shape: Shape, fill: Color): Modifier {
+    val liquid = LocalUiPerformance.current.liquid
+    val surface = if (liquid) softShadow(shape) else this
+    return surface.clip(shape).background(if (liquid) fill else fill.copy(alpha = 1f)).liquidSheen(0.82f)
 }
 
 /**
@@ -237,26 +200,29 @@ fun Modifier.pressScale(interaction: MutableInteractionSource, pressed: Float = 
  * into the background, so screens feel airy instead of flat black or white.
  */
 @Composable
-fun AmbientBackdrop(imageUrl: String?, modifier: Modifier = Modifier, height: Dp = 520.dp) {
+fun AmbientBackdrop(imageUrl: String?, modifier: Modifier = Modifier, height: Dp = 520.dp, imageWeight: Float = 1f) {
     val colors = AniMixTheme.colors
     if (LocalUiPerformance.current.batterySaver) return
     val intensity by animateFloatAsState(if (imageUrl != null) 1f else 0f, tween(600))
     Box(modifier.fillMaxWidth().height(height)) {
-        // Without an image, a soft accent dawn at the top keeps the screen from feeling flat.
-        Box(
-            Modifier.fillMaxSize().background(
-                Brush.radialGradient(
-                    listOf(colors.accent.copy(alpha = if (colors.isDark) 0.10f else 0.14f), Color.Transparent),
-                    center = androidx.compose.ui.geometry.Offset(0f, 0f),
-                    radius = 1400f,
-                ),
-            ),
-        )
+        Box(Modifier.fillMaxSize().drawBehind {
+            val span = maxOf(size.width, size.height)
+            drawRect(Brush.radialGradient(
+                colors = listOf(colors.accent.copy(alpha = if (colors.isDark) 0.20f else 0.17f), Color.Transparent),
+                center = androidx.compose.ui.geometry.Offset(size.width * 0.14f, size.height * 0.06f),
+                radius = span * 0.88f,
+            ))
+            drawRect(Brush.radialGradient(
+                colors = listOf(colors.gradientEnd.copy(alpha = if (colors.isDark) 0.09f else 0.31f), Color.Transparent),
+                center = androidx.compose.ui.geometry.Offset(size.width * 0.90f, size.height * 0.50f),
+                radius = span * 0.62f,
+            ))
+        })
         Crossfade(targetState = imageUrl, animationSpec = tween(if (LocalUiPerformance.current.animations) 900 else 0), modifier = Modifier.fillMaxSize()) { url ->
             if (url != null) {
                 RemoteImage(
                     url,
-                    Modifier.fillMaxSize().blur(90.dp).alpha(if (colors.isDark) 0.32f * intensity else 0.4f * intensity),
+                    Modifier.fillMaxSize().blur(90.dp).alpha((if (colors.isDark) 0.32f else 0.4f) * intensity * imageWeight),
                     shape = RectangleShape,
                     placeholder = false,
                     decodeSize = 200,

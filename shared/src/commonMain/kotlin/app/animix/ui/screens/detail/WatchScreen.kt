@@ -323,7 +323,7 @@ private fun PlayerArea(
                 stream.value, episode, settings,
                 title = "Серия ${episode.number}",
                 subtitle = listOf(anime.title, dubbing.studio).joinToString(" · "),
-                skips = { duration -> graph.skips.plan(anime, episode, duration) },
+                skips = { duration -> graph.skips.plan(anime, episode, duration, includeEstimates = false) },
                 initialPositionMs = library.entry(anime)?.episodePositions?.get(episode.number) ?: 0L,
                 onProgress = { graph.library.saveEpisodePosition(anime, episode.number, it) },
                 onFrame = { graph.lastFrames.save(anime.key, it) },

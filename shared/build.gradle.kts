@@ -46,8 +46,6 @@ kotlin {
             implementation(libs.coil.compose)
             implementation(libs.coil.network.ktor)
             implementation(libs.haze.blur)
-            implementation(libs.haze.glass)
-            implementation(libs.cloudy)
         }
         commonTest.dependencies {
             implementation(kotlin("test"))
@@ -58,6 +56,7 @@ kotlin {
         androidMain { kotlin.srcDir("src/jvmShared/kotlin") }
         getByName("desktopMain") { kotlin.srcDir("src/jvmShared/kotlin") }
         androidMain.dependencies {
+            implementation(libs.vitro)
             implementation(libs.zxing.core)
             implementation(libs.androidx.activity.compose)
             implementation(libs.media3.exoplayer)
@@ -68,10 +67,14 @@ kotlin {
             implementation(libs.kotlinx.coroutines.android)
         }
         getByName("desktopMain").dependencies {
+            implementation(libs.prismal.desktop)
             implementation(libs.zxing.core)
             implementation(libs.vlcj)
             implementation(libs.ktor.client.okhttp)
             implementation(libs.kotlinx.coroutines.swing)
+        }
+        getByName("desktopTest").dependencies {
+            runtimeOnly(compose.desktop.currentOs)
         }
     }
 }

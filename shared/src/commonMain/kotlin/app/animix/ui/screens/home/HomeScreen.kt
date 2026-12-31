@@ -10,6 +10,10 @@ import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.Image
+import androidx.compose.ui.semantics.Role
+import app.animix.resources.Res
+import org.jetbrains.compose.resources.painterResource
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -17,7 +21,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.ui.draw.blur
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -25,9 +28,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.verticalScroll
 import app.animix.ui.components.at
-import app.animix.ui.components.accentGlow
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -38,12 +39,17 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import androidx.compose.foundation.text.BasicText
 import app.animix.AppGraph
 import app.animix.Ambient
@@ -71,12 +77,12 @@ import app.animix.ui.theme.AniMixMotion
 import app.animix.ui.theme.LocalUiPerformance
 import kotlinx.coroutines.launch
 import app.animix.ui.components.accentGlow
-import app.animix.ui.components.highlight
+import app.animix.ui.components.controlGlass
 import app.animix.ui.components.pressScale
+import app.animix.ui.components.softShadow
 import app.animix.ui.components.rim
 import app.animix.data.library.ContinueItem
 import app.animix.data.library.continueWatching
-import app.animix.data.library.tasteGenres
 import app.animix.data.library.reviewAccess
 import app.animix.ui.components.ProgressLine
 import app.animix.ui.components.PrimaryButton
@@ -86,13 +92,13 @@ import androidx.compose.runtime.getValue
 import app.animix.data.shikimori.CatalogOrder
 import app.animix.data.shikimori.CatalogQuery
 import app.animix.model.Anime
+import app.animix.resources.animix_mark
 import app.animix.resources.animix_logo
 import app.animix.ui.components.AnimeCard
 import app.animix.ui.components.AnimeShelfPlaceholder
 import app.animix.ui.components.SkeletonGroup
 import app.animix.ui.components.SkeletonText
 import app.animix.ui.components.AnimeCardPlaceholder
-import app.animix.ui.components.IconCircle
 import app.animix.ui.components.Load
 import app.animix.ui.components.MessageState
 import app.animix.ui.components.RemoteImage
@@ -105,6 +111,7 @@ import app.animix.ui.components.metaLine
 import app.animix.ui.components.rememberLoad
 import app.animix.ui.components.userMessage
 import app.animix.ui.icons.AniMixIcons
+import app.animix.ui.components.IconCircle
 import app.animix.ui.navigation.Navigator
 import app.animix.ui.navigation.Route
 import app.animix.ui.theme.AniMixTheme
@@ -124,30 +131,36 @@ internal fun carouselItem(page: Int, count: Int): Int = if (count <= 1) 0 else (
 
 @Composable
 fun HomeScreen(graph: AppGraph, navigator: Navigator, contentPadding: PaddingValues) {
-    val ongoing = rememberLoad(Unit) { force -> graph.shikimori.ongoing(force) }
-    val popular = rememberLoad(Unit) { force -> graph.shikimori.popular(force) }
-    val top = rememberLoad(Unit) { force -> graph.shikimori.topRated(force) }
+    val ongoing = rememberLoad(Unit) { force -> graph.anime.ongoing(force) }
+    val popular = rememberLoad(Unit) { force -> graph.anime.popular(force) }
+    val top = rememberLoad(Unit) { force -> graph.anime.topRated(force) }
     val open: (Anime) -> Unit = { navigator.push(Route.Detail(it)) }
     var heroImage by remember { mutableStateOf<String?>(null) }
     Ambient(heroImage)
     val library by graph.library.state.collectAsState()
     val continueItems = remember(library) { library.continueWatching() }
-    // Recomputed only when the taste changes, not on every saved position.
     val settings by graph.settings.state.collectAsState()
-    val taste = remember(library) { library.tasteGenres().take(3).joinToString { it.first } }
     // «Подобрано для вас»: the one shelf of personal picks, each with its reason; «Все» opens «Подборки».
-    val picksOn = taste.isNotEmpty()
-    val personal = rememberLoad(taste) { if (!picksOn) emptyList() else graph.recommendations.personal(graph.library.state.value) }
+    val source = settings.catalogSource
+    val plan = remember(library.entries, source) { app.animix.data.PersonalPickPlan(library, source) }
+    val picksOn = plan.taste.isNotEmpty()
+    var preview by remember(plan.key) { mutableStateOf(emptyList<app.animix.data.Pick>()) }
+    val personal = rememberLoad(plan.key) { force ->
+        if (!picksOn) emptyList() else graph.recommendations.personal(
+            graph.library.state.value, forceRefresh = force, selected = source, onPreview = { preview = it },
+        )
+    }
     // Read before building lazy items: each request updates only its own section.
     val ongoingState = ongoing.value
     val popularState = popular.value
     val topState = top.value
-    val picksState = when (val state = personal.value) {
-        Load.Loading -> Load.Loading
-        is Load.Failed -> state
-        is Load.Ready -> Load.Ready(state.value.map { it.anime })
+    val picks = ((personal.value as? Load.Ready)?.value ?: preview).filter { it.anime.key !in library.entries }
+    val picksState = when {
+        picks.isNotEmpty() || personal.value is Load.Ready -> Load.Ready(picks.map { it.anime })
+        personal.value is Load.Failed -> personal.value as Load.Failed
+        else -> Load.Loading
     }
-    val pickReasons = (personal.value as? Load.Ready)?.value.orEmpty().mapNotNull { pick -> pick.reason?.let { pick.anime.key to it } }.toMap()
+    val pickReasons = picks.mapNotNull { pick -> pick.reason?.let { pick.anime.key to it } }.toMap()
 
     // Seen «Итоги года» become the first quick chip; until then they get their own banner under the chips.
     val review = remember(library) { library.reviewAccess(app.animix.data.library.dayToDate(app.animix.core.localDayIndex())) }
@@ -158,13 +171,19 @@ fun HomeScreen(graph: AppGraph, navigator: Navigator, contentPadding: PaddingVal
     app.animix.ui.components.GlassPullToRefresh(refreshing, onRefresh = { ongoing.refresh(); popular.refresh(); top.refresh(); if (picksOn) personal.refresh() },
         topInset = contentPadding.calculateTopPadding()) {
     LazyColumn(state = rememberLazyListState(), modifier = Modifier.fillMaxSize(), contentPadding = contentPadding) {
-        item(key = "header") { HomeTopBar(onSearch = { navigator.push(Route.Search()) }) }
+        item(key = "header") {
+            HomeTopBar()
+        }
         item(key = "hero") {
             when (val state = ongoingState) {
                 Load.Loading -> HomeHeroPlaceholder()
                 is Load.Failed -> MessageState("Не удалось загрузить онгоинги", message = state.error.userMessage(),
                     icon = AniMixIcons.Refresh, actionLabel = "Повторить", onAction = ongoing::refresh)
-                is Load.Ready -> HeroCarousel(state.value.take(5), open, onShown = { heroImage = it.posterUrl })
+                is Load.Ready -> if (state.value.isNotEmpty()) {
+                    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                        HeroCarousel(state.value.take(5), open, onShown = { heroImage = it.posterUrl })
+                    }
+                } else MessageState("Подборка пока пуста", icon = AniMixIcons.Star)
             }
         }
         item(key = "filters") {
@@ -179,6 +198,10 @@ fun HomeScreen(graph: AppGraph, navigator: Navigator, contentPadding: PaddingVal
                 navigator.push(if (saved != null) Route.Offline(saved.id) else Route.Watch(item.entry.anime, episode = item.episode))
             }) { navigator.push(Route.History) }
         } }
+        val whatsNew = "new-sense-2.0"
+        if (settings.dismissedWhatsNew != whatsNew) item(key = whatsNew) {
+            WhatsNewCard { graph.settings.update { it.copy(dismissedWhatsNew = whatsNew) } }
+        }
         if (!reviewSeen) item(key = "year-review") { Appear("year-review", 1, ShownShelves) {
             YearReviewCard(library, review) { year -> navigator.push(Route.YearInReview(year)) }
         } }
@@ -209,6 +232,30 @@ fun HomeScreen(graph: AppGraph, navigator: Navigator, contentPadding: PaddingVal
 }
 
 @Composable
+private fun WhatsNewCard(onDismiss: () -> Unit) {
+    val colors = AniMixTheme.colors
+    val uri = androidx.compose.ui.platform.LocalUriHandler.current
+    var failed by remember { mutableStateOf(false) }
+    Box(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp), contentAlignment = Alignment.Center) {
+        Row(Modifier.widthIn(max = 680.dp).fillMaxWidth()
+            .background(colors.surfaceRaised, AniMixTheme.shapes.large).padding(start = 16.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.weight(1f).padding(vertical = 5.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Txt("Что нового в New Sense", AniMixTheme.type.subheading)
+                Txt("Новая перемотка и стекло в «Плеере+». Новости AniMix выходят в официальном Telegram-канале.",
+                    AniMixTheme.type.caption)
+                SecondaryButton("Telegram AniMix", {
+                    if (runCatching { uri.openUri(app.animix.data.AppLinks.TELEGRAM) }.isSuccess) onDismiss()
+                    else failed = true
+                })
+                if (failed) Txt("Не удалось открыть Telegram. Попробуйте ещё раз.", AniMixTheme.type.caption)
+            }
+            IconCircle(AniMixIcons.Close, onDismiss, contentDescription = "Закрыть «Что нового»")
+        }
+    }
+}
+
+@Composable
 private fun LoadingShelf(title: String, state: Load<List<Anime>>, onOpen: (Anime) -> Unit,
     onRetry: () -> Unit, captions: Map<String, String> = emptyMap(), onMore: (() -> Unit)? = null) {
     when (state) {
@@ -228,26 +275,36 @@ fun AniMixWordmark(modifier: Modifier = Modifier) {
     BasicText(
         buildAnnotatedString {
             append("Ani")
-            withStyle(SpanStyle(color = colors.accent)) { append("Mix") }
+            withStyle(SpanStyle(brush = Brush.verticalGradient(listOf(colors.accentText, colors.accentStrong)))) {
+                append("Mix")
+            }
         },
-        style = AniMixTheme.type.title,
+        style = AniMixTheme.type.title.copy(fontSize = 30.sp, lineHeight = 36.sp, letterSpacing = (-0.05).em),
         modifier = modifier,
     )
 }
 
 @Composable
-private fun HomeTopBar(onSearch: () -> Unit, modifier: Modifier = Modifier) {
-    Row(
-        modifier.fillMaxWidth().padding(start = 20.dp, end = 16.dp, top = 14.dp, bottom = 18.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        AniMixWordmark(Modifier.weight(1f))
-        IconCircle(AniMixIcons.Search, onSearch, contentDescription = "Поиск")
+fun HomeTopBar() {
+    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        Row(Modifier.widthIn(max = 720.dp).fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp).height(48.dp),
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Image(painterResource(Res.drawable.animix_mark), null, Modifier.size(38.dp))
+            AniMixWordmark()
+        }
     }
 }
 
 @Composable
-private fun HeroCarousel(items: List<Anime>, onOpen: (Anime) -> Unit, onShown: (Anime) -> Unit) {
+fun HeroCarousel(
+    items: List<Anime>,
+    onOpen: (Anime) -> Unit,
+    onShown: (Anime) -> Unit = {},
+    poster: @Composable (Anime, Modifier) -> Unit = { anime, modifier ->
+        RemoteImage(anime.posterUrl, modifier, shape = AniMixTheme.shapes.large)
+    },
+) {
     if (items.isEmpty()) return
     val pager = rememberPagerState(initialPage = carouselStartPage(items.size)) { if (items.size > 1) Int.MAX_VALUE else 1 }
     val performance = LocalUiPerformance.current
@@ -279,72 +336,87 @@ private fun HeroCarousel(items: List<Anime>, onOpen: (Anime) -> Unit, onShown: (
             }, modifier = modifier,
             autoProgress = timer.value.takeIf { performance.animations && !paused })
     }
-    Column(Modifier.hoverable(hoverInteraction)) {
-        HorizontalPager(
-            state = pager,
-            contentPadding = PaddingValues(horizontal = 20.dp),
-            pageSpacing = 12.dp,
-        ) { page ->
-            // Neighbouring banners sit slightly smaller and dimmer, so the current one leads.
-            val offset = ((pager.currentPage - page) + pager.currentPageOffsetFraction).let { if (it < 0) -it else it }.coerceAtMost(1f)
-            HeroCard(
-                items[carouselItem(page, items.size)],
-                onClick = { onOpen(items[carouselItem(page, items.size)]) },
-                interaction = interaction,
-                modifier = Modifier.graphicsLayer {
-                    val scale = if (performance.animations) 1f - 0.05f * offset else 1f
-                    scaleX = scale
-                    scaleY = scale
-                    alpha = if (performance.animations) 1f - 0.35f * offset else 1f
-                },
+    Column(Modifier.widthIn(max = 720.dp).fillMaxWidth().hoverable(hoverInteraction)) {
+        SectionHeader("Что посмотреть", Modifier.padding(horizontal = 20.dp))
+        Spacer(Modifier.height(16.dp))
+        val colors = AniMixTheme.colors
+        BoxWithConstraints(Modifier.fillMaxWidth().drawWithCache {
+            val halo = Brush.radialGradient(
+                listOf(colors.accent.copy(alpha = if (colors.isDark) 0.20f else 0.15f), Color.Transparent),
+                center = Offset(size.width / 2f, size.height * 0.55f),
+                radius = size.minDimension * 0.64f,
             )
+            onDrawBehind { drawRect(halo) }
+        }, contentAlignment = Alignment.Center) {
+            val deckWidth = maxWidth.coerceAtMost(470.dp)
+            val cardWidth = featuredCardWidth(deckWidth)
+            val shape = AniMixTheme.shapes.large
+            val surface = AniMixTheme.colors.surfaceRaised
+            HorizontalPager(
+                state = pager,
+                modifier = Modifier.width(deckWidth),
+                beyondViewportPageCount = 1,
+                contentPadding = PaddingValues(vertical = 8.dp),
+            ) { page ->
+                val distanceToCenter = page - pager.currentPage
+                val anime = items[carouselItem(page, items.size)]
+                val sideInteraction = remember { MutableInteractionSource() }
+                val isFront = distanceToCenter == 0
+                val cardInteraction = if (isFront) interaction else sideInteraction
+                Box(Modifier.fillMaxWidth().zIndex(-kotlin.math.abs(distanceToCenter).toFloat()), contentAlignment = Alignment.Center) {
+                    // Snap positions still use full pages. Only the rendered cards are gathered into a deck.
+                    if (kotlin.math.abs(distanceToCenter) <= 1 && (items.size != 2 || distanceToCenter >= 0)) {
+                        Box(Modifier.width(cardWidth).aspectRatio(0.7f).graphicsLayer {
+                            val offset = distanceToCenter - pager.currentPageOffsetFraction
+                            val fan = offset.coerceIn(-1f, 1f)
+                            val distance = kotlin.math.abs(fan)
+                            translationX = -offset * (deckWidth - cardWidth * 0.22f).toPx()
+                            translationY = 7.dp.toPx() * distance
+                            rotationZ = fan * 6f
+                            scaleX = 1f - 0.13f * distance
+                            scaleY = scaleX
+                            alpha = 1f - 0.24f * distance
+                        }.pressScale(cardInteraction).softShadow(shape).clip(shape).background(surface)
+                            .clickable(cardInteraction, androidx.compose.foundation.LocalIndication.current,
+                                onClickLabel = if (isFront) "Открыть ${anime.title}" else "Выбрать ${anime.title}", role = Role.Button) {
+                                if (page == pager.currentPage) onOpen(anime) else scope.launch {
+                                    if (performance.animations) pager.animateScrollToPage(page) else pager.scrollToPage(page)
+                                }
+                            }) {
+                            poster(anime, Modifier.fillMaxSize())
+                        }
+                    }
+                }
+            }
         }
-        indicator(Modifier.padding(top = 2.dp))
+        FeaturedCaption(items[carouselItem(pager.currentPage, items.size)], Modifier.align(Alignment.CenterHorizontally))
+        indicator(Modifier.padding(top = 4.dp))
     }
 }
 
-/** The phone banner: big enough for the poster and two lines of title, small enough to leave the page to the shelves. */
-private val HeroPhoneHeight = 196.dp
-
-/** The same banner on every platform: blurred backdrop, poster on the right, title and play on the left. */
 @Composable
-private fun HeroCard(anime: Anime, onClick: () -> Unit, modifier: Modifier = Modifier, interaction: MutableInteractionSource) {
+private fun FeaturedGeometry(content: @Composable (androidx.compose.ui.unit.Dp) -> Unit) {
+    BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { content(featuredCardWidth(maxWidth)) }
+}
+
+private fun featuredCardWidth(width: androidx.compose.ui.unit.Dp) =
+    (width.coerceAtMost(470.dp) * 0.59f).coerceAtMost(270.dp)
+
+@Composable
+private fun FeaturedCaption(anime: Anime, modifier: Modifier = Modifier) {
     val colors = AniMixTheme.colors
-    BoxWithConstraints(modifier.fillMaxWidth()) {
-        val wide = maxWidth > 700.dp
-        val height = if (wide) 300.dp else HeroPhoneHeight
-        val inset = if (wide) 24.dp else 14.dp
-        Box(
-            Modifier.fillMaxWidth().height(height).clip(AniMixTheme.shapes.large).clickable(interaction, indication = androidx.compose.foundation.LocalIndication.current, onClick = onClick),
-        ) {
-            if (!LocalUiPerformance.current.batterySaver) RemoteImage(anime.posterUrl, Modifier.fillMaxSize().blur(36.dp), shape = AniMixTheme.shapes.large, decodeSize = 240)
-            Box(
-                Modifier.fillMaxSize().background(
-                    Brush.horizontalGradient(0f to Color(0x99000000), 0.6f to Color(0x4D000000), 1f to Color(0x1A000000)),
-                ),
-            )
-            Row(Modifier.fillMaxSize().padding(inset), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f).fillMaxHeight().padding(start = if (wide) 8.dp else 2.dp, end = 12.dp)) {
-                    Txt("Сейчас на экранах", AniMixTheme.type.micro, color = colors.gradientStart)
-                    Spacer(Modifier.weight(1f))
-                    Txt(anime.title, if (wide) AniMixTheme.type.display else AniMixTheme.type.heading, color = Color.White, maxLines = if (wide) 2 else 3)
-                    Spacer(Modifier.height(6.dp))
-                    val meta = listOfNotNull(anime.metaLine(), anime.score?.let { "★ ${formatScore(it)}" }).joinToString(" · ")
-                    Txt(meta, AniMixTheme.type.caption, color = Color(0xCCFFFFFF), maxLines = 1)
-                    Spacer(Modifier.height(if (wide) 18.dp else 12.dp))
-                    Box(
-                        Modifier.size(if (wide) 52.dp else 44.dp).accentGlow(CircleShape).clip(CircleShape)
-                            .background(colors.accentGradient).highlight(CircleShape),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(AniMixIcons.Play, null, Modifier.size(if (wide) 22.dp else 18.dp), tint = colors.onAccent)
-                    }
+    Column(modifier.widthIn(max = 420.dp).fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally) {
+        Txt(anime.title, AniMixTheme.type.heading, maxLines = 2, align = androidx.compose.ui.text.style.TextAlign.Center)
+        Spacer(Modifier.height(4.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            val meta = anime.metaLine()
+            if (meta.isNotBlank()) Txt(meta, AniMixTheme.type.caption, color = colors.textSecondary, maxLines = 1)
+            anime.score?.let { score ->
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(AniMixIcons.Star, "Рейтинг", Modifier.size(12.dp), tint = colors.accent)
+                    Txt(formatScore(score), AniMixTheme.type.label, color = colors.accentText, maxLines = 1)
                 }
-                RemoteImage(
-                    anime.posterUrl,
-                    Modifier.fillMaxHeight().aspectRatio(0.7f).rim(AniMixTheme.shapes.medium, accent = false),
-                    shape = AniMixTheme.shapes.medium,
-                )
             }
         }
     }
@@ -408,9 +480,9 @@ private fun ContinueShelf(items: List<ContinueItem>, frames: Map<String, okio.Pa
                     // The moment one stopped at; a title not yet played on this device shows its poster.
                     RemoteImage(item.entry.anime.posterUrl, Modifier.fillMaxSize(), shape = AniMixTheme.shapes.large, local = frame)
                     Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color(0x14000000), 0.45f to Color(0x33000000), 1f to Color(0xD9000000))))
-                    Box(Modifier.align(Alignment.TopEnd).padding(10.dp).size(40.dp).accentGlow(CircleShape).clip(CircleShape)
-                        .background(colors.accentGradient).highlight(CircleShape), contentAlignment = Alignment.Center) {
-                        Icon(AniMixIcons.Play, "Продолжить", Modifier.size(16.dp), tint = colors.onAccent)
+                    Box(Modifier.align(Alignment.TopEnd).padding(10.dp).size(40.dp)
+                        .controlGlass(CircleShape, Color(0xA223293D)), contentAlignment = Alignment.Center) {
+                        Icon(AniMixIcons.Play, "Продолжить", Modifier.size(16.dp), tint = Color.White)
                     }
                     Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(start = 14.dp, end = 14.dp, bottom = 14.dp)) {
                         Txt(if (item.episodeStarted) "Серия ${item.episode} · продолжить" else "Серия ${item.episode} · дальше по списку",
@@ -451,37 +523,24 @@ private fun Shelf(title: String, items: List<Anime>, onOpen: (Anime) -> Unit, ca
 /** Home shelves already shown in this run of the app: they cascade in once, not on every return to the tab. */
 private val ShownShelves = mutableSetOf<String>()
 
-/** Matches the real hero at both breakpoints, including the pager's reserved height. */
+/** Preserves the showcase's proportions while posters load. */
 @Composable
 internal fun HomeHeroPlaceholder() {
-    SkeletonGroup("Загружается главный баннер") {
-        Column {
-            BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
-                val wide = maxWidth > 700.dp
-                val height = if (wide) 300.dp else HeroPhoneHeight
-                val inset = if (wide) 24.dp else 14.dp
-                Row(Modifier.fillMaxWidth().height(height).clip(AniMixTheme.shapes.large)
-                    .background(AniMixTheme.colors.surface).padding(inset), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f).fillMaxHeight().padding(start = if (wide) 8.dp else 2.dp, end = 12.dp)) {
-                        SkeletonText(AniMixTheme.type.micro, fraction = 0.8f)
-                        Spacer(Modifier.weight(1f))
-                        SkeletonText(if (wide) AniMixTheme.type.display else AniMixTheme.type.heading, lines = 2)
-                        Spacer(Modifier.height(6.dp))
-                        SkeletonText(AniMixTheme.type.caption, fraction = 0.65f)
-                        Spacer(Modifier.height(if (wide) 18.dp else 12.dp))
-                        Shimmer(Modifier.size(if (wide) 52.dp else 44.dp), CircleShape)
-                    }
-                    Shimmer(Modifier.fillMaxHeight().aspectRatio(0.7f), AniMixTheme.shapes.medium)
+    SkeletonGroup("Загружается витрина") {
+        Column(Modifier.widthIn(max = 720.dp).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+            SectionHeader("Что посмотреть", Modifier.fillMaxWidth().padding(horizontal = 20.dp))
+            Spacer(Modifier.height(16.dp))
+            FeaturedGeometry { width ->
+                Box(Modifier.height(width / 0.7f + 12.dp), contentAlignment = Alignment.Center) {
+                    Shimmer(Modifier.width(width).aspectRatio(0.7f), AniMixTheme.shapes.large)
                 }
             }
-            Row(Modifier.fillMaxWidth().height(38.dp), horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically) {
-                repeat(5) { index ->
-                    Box(Modifier.width(28.dp), contentAlignment = Alignment.Center) {
-                        Shimmer(Modifier.width(if (index == 0) 22.dp else 6.dp).height(6.dp), AniMixTheme.shapes.pill)
-                    }
-                }
+            Column(Modifier.width(220.dp).padding(vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                SkeletonText(AniMixTheme.type.heading)
+                Spacer(Modifier.height(4.dp))
+                SkeletonText(AniMixTheme.type.caption, fraction = 0.65f)
             }
+            Spacer(Modifier.height(36.dp))
         }
     }
 }
@@ -594,7 +653,7 @@ private fun YearReviewCard(library: app.animix.data.library.LibraryData, access:
     if (!access.open) {
         Row(
             Modifier.padding(horizontal = 20.dp).padding(bottom = 32.dp).fillMaxWidth().clip(AniMixTheme.shapes.large)
-                .background(colors.surface).rim(AniMixTheme.shapes.large, accent = false).padding(16.dp),
+                .background(colors.surface).padding(16.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(Modifier.size(44.dp).clip(CircleShape).background(colors.accentSoft), contentAlignment = Alignment.Center) {
@@ -621,46 +680,33 @@ private fun YearReviewCard(library: app.animix.data.library.LibraryData, access:
         }.take(3).map { it.anime.posterUrl }
     }
     val interaction = remember { MutableInteractionSource() }
-    BoxWithConstraints(Modifier.padding(horizontal = 20.dp).padding(bottom = 32.dp)) {
-        val wide = maxWidth > 700.dp
-        Row(
-            Modifier.fillMaxWidth().height(if (wide) 220.dp else 168.dp)
-                .accentGlow(AniMixTheme.shapes.large)
-                .pressScale(interaction)
-                .clip(AniMixTheme.shapes.large)
-                .background(colors.accentGradient)
-                .highlight(AniMixTheme.shapes.large)
-                .clickable(interaction, indication = androidx.compose.foundation.LocalIndication.current, role = androidx.compose.ui.semantics.Role.Button) { onOpen(access.year) }
-                .padding(horizontal = if (wide) 28.dp else 18.dp, vertical = 18.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(Modifier.weight(1f).fillMaxHeight()) {
-                Txt("Новое · только раз в году", AniMixTheme.type.micro, color = colors.onAccent.copy(alpha = 0.8f))
-                Spacer(Modifier.weight(1f))
-                Txt("Итоги ${access.year}", if (wide) AniMixTheme.type.display else AniMixTheme.type.title, color = colors.onAccent, maxLines = 1)
-                Spacer(Modifier.height(4.dp))
-                Txt(if (access.early) "Открыты досрочно — ваш год в AniMix готов" else "Ваш год в AniMix готов",
-                    AniMixTheme.type.caption, color = colors.onAccent.copy(alpha = 0.85f), maxLines = 2)
-                Spacer(Modifier.height(if (wide) 16.dp else 12.dp))
-                Row(Modifier.clip(AniMixTheme.shapes.pill).background(colors.onAccent.copy(alpha = 0.14f))
-                    .padding(horizontal = 14.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(AniMixIcons.Play, null, Modifier.size(14.dp), tint = colors.onAccent)
-                    Spacer(Modifier.width(6.dp))
-                    Txt("Смотреть", AniMixTheme.type.label, color = colors.onAccent)
-                }
-            }
-            if (posters.isNotEmpty()) {
-                Spacer(Modifier.width(12.dp))
-                val poster = if (wide) 96.dp else 66.dp
-                Box(Modifier.width(poster * 2f).fillMaxHeight(), contentAlignment = Alignment.Center) {
-                    posters.forEachIndexed { i, url ->
-                        RemoteImage(url, Modifier.width(poster).aspectRatio(0.7f).graphicsLayer {
-                            rotationZ = (i - (posters.size - 1) / 2f) * 10f
-                            translationX = (i - (posters.size - 1) / 2f) * (poster * 0.42f).toPx()
-                        }.rim(AniMixTheme.shapes.small, accent = false), shape = AniMixTheme.shapes.small)
-                    }
+    Row(
+        Modifier.padding(horizontal = 20.dp).padding(bottom = 32.dp).fillMaxWidth()
+            .clip(AniMixTheme.shapes.large).background(colors.surfaceRaised).pressScale(interaction)
+            .clickable(interaction, indication = androidx.compose.foundation.LocalIndication.current,
+                role = Role.Button, onClickLabel = "Открыть итоги года") { onOpen(access.year) }
+            .padding(16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Txt("Итоги ${access.year}", AniMixTheme.type.heading)
+            Spacer(Modifier.height(4.dp))
+            Txt(if (access.early) "Досрочный доступ" else "Ваш год в AniMix", AniMixTheme.type.caption, color = colors.textSecondary)
+        }
+        val artwork = posters.filterNotNull()
+        if (artwork.isNotEmpty()) {
+            Spacer(Modifier.width(12.dp))
+            Box(Modifier.width(76.dp).height(64.dp), contentAlignment = Alignment.Center) {
+                artwork.forEachIndexed { index, url ->
+                    val offset = index - (artwork.size - 1) / 2f
+                    RemoteImage(url, Modifier.width(40.dp).aspectRatio(0.7f).graphicsLayer {
+                        rotationZ = offset * 10f
+                        translationX = offset * 12.dp.toPx()
+                    }, shape = AniMixTheme.shapes.small)
                 }
             }
         }
+        Spacer(Modifier.width(12.dp))
+        Icon(AniMixIcons.ChevronRight, null, Modifier.size(20.dp), tint = colors.accent)
     }
 }

@@ -47,8 +47,6 @@ import app.animix.Ambient
 import app.animix.data.library.LibraryEntry
 import app.animix.data.library.ListStatus
 import app.animix.data.library.watchedEpisodeCount
-import app.animix.data.mascot.mascotCosplayFor
-import app.animix.ui.components.MascotCosplayNote
 import androidx.compose.runtime.collectAsState
 import app.animix.model.Anime
 import app.animix.model.AnimeDetail
@@ -62,6 +60,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 import app.animix.ui.components.RichTextView
 import app.animix.ui.components.IconCircle
 import app.animix.ui.components.Load
+import app.animix.model.hasRussianTitle
+import app.animix.model.withRussianTitle
+import app.animix.data.russianSynopsis
 import app.animix.ui.components.MessageState
 import app.animix.ui.components.PrimaryButton
 import app.animix.ui.components.RemoteImage
@@ -84,17 +85,34 @@ import kotlinx.coroutines.launch
 
 @Composable
 fun DetailScreen(graph: AppGraph, navigator: Navigator, opened: Anime, contentPadding: PaddingValues) {
-    val detail = rememberLoad(opened.key) { force -> graph.anime.detail(opened, force) }
-    val ready = (detail.value as? Load.Ready)?.value
+    val library by graph.library.state.collectAsState()
+    val source = graph.settings.state.value.catalogSource
+    val supplementEnabled = source == app.animix.core.CatalogSource.MyAnimeList
+    val knownTitle = opened.withRussianTitle(opened.title, library.entry(opened)?.anime?.title)
+    val detail = rememberLoad(opened.key) { force -> graph.anime.detail(knownTitle, force) }
+    val base = (detail.value as? Load.Ready)?.value
+    val supplement = rememberLoad(base?.anime?.key) {
+        base?.anime?.takeIf { supplementEnabled }?.let { graph.yummy.supplement(it) }
+    }
+    val localized = (supplement.value as? Load.Ready)?.value
+    val ready = base?.let { data ->
+        if (localized == null) data else data.copy(
+            anime = data.anime.withRussianTitle(data.anime.title, localized.anime.title)
+                .copy(posterUrl = data.anime.posterUrl ?: localized.anime.posterUrl),
+            description = russianSynopsis(localized.description, data.description),
+            screenshots = localized.screenshots.ifEmpty { data.screenshots },
+        )
+    }
     // A deep link only knows the id; show the full entry once it has loaded.
-    val anime = ready?.anime ?: opened
+    val anime = ready?.anime ?: if (detail.value is Load.Loading && !knownTitle.title.hasRussianTitle()) {
+        knownTitle.copy(title = "")
+    } else knownTitle
 
     val similar = rememberLoad(anime.key to anime.title.isNotEmpty()) {
         if (anime.title.isBlank()) emptyList() else graph.anime.similar(anime, graph.library.state.value)
     }
     LaunchedEffect(ready?.anime) { ready?.anime?.let(graph.library::refreshMetadata) }
     Ambient(null)
-    val library by graph.library.state.collectAsState()
     val settings by graph.settings.state.collectAsState()
     val downloads by graph.downloads.state.collectAsState()
     val entry = library.entry(anime)
@@ -173,11 +191,8 @@ fun DetailScreen(graph: AppGraph, navigator: Navigator, opened: Anime, contentPa
                     Load.Loading -> DescriptionPlaceholder()
                     is Load.Failed -> MessageState("Не удалось загрузить аниме", message = state.error.userMessage(),
                         icon = AniMixIcons.Refresh, actionLabel = "Повторить", onAction = detail::refresh)
-                    is Load.Ready -> Description(state.value)
-                }
-                mascotCosplayFor(anime)?.takeIf { app.animix.ui.components.MascotShown }?.let { cosplay ->
-                    Spacer(Modifier.height(24.dp))
-                    MascotCosplayNote(cosplay)
+                    is Load.Ready -> Description(ready ?: state.value,
+                        supplementEnabled && supplement.value is Load.Loading && base?.anime?.malId != null)
                 }
                 // Other seasons and films come right after the description: where to go next matters more than stills.
                 ready?.related?.takeIf { it.isNotEmpty() }?.let { related ->
@@ -552,9 +567,11 @@ private fun WatchActions(
 }
 
 @Composable
-private fun Description(detail: AnimeDetail) {
-    if (!detail.description.isBlank) {
-        Expandable(collapsedHeight = 112.dp) { RichTextView(detail.description) }
+private fun Description(detail: AnimeDetail, loading: Boolean) {
+    when {
+        !detail.description.isBlank -> Expandable(collapsedHeight = 112.dp) { RichTextView(detail.description) }
+        loading -> DescriptionPlaceholder()
+        else -> Txt("Описание на русском пока недоступно", AniMixTheme.type.caption)
     }
 }
 

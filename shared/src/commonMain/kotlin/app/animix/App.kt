@@ -1,8 +1,6 @@
 package app.animix
 
-import app.animix.ui.theme.animateMotionColorAsState as animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
-import app.animix.ui.theme.animateMotionFloatAsState as animateFloatAsState
 import app.animix.ui.theme.LocalUiPerformance
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -19,19 +17,18 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.ui.draw.dropShadow
-import androidx.compose.ui.graphics.shadow.Shadow
-import androidx.compose.ui.unit.DpOffset
 import app.animix.ui.components.AmbientBackdrop
 import app.animix.ui.components.LocalHaze
-import app.animix.ui.components.navigationGlass
-import app.animix.ui.components.pressScale
-import app.animix.ui.components.focusOutline
+import app.animix.ui.components.NavigationOptics
+import app.animix.ui.components.LocalRecordedPage
 import app.animix.ui.components.MessageState
 import app.animix.ui.components.LoadingIndicator
 import app.animix.ui.icons.AniMixIcons
 import app.animix.core.AppLog
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 import androidx.compose.animation.AnimatedContent
@@ -41,7 +38,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -57,7 +53,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -75,14 +70,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.backhandler.BackHandler
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import app.animix.ui.components.Txt
-import app.animix.ui.components.liquidSheen
-import app.animix.ui.components.rim
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import app.animix.core.Platform
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Brush
@@ -109,6 +99,9 @@ import app.animix.ui.screens.profile.SettingsScreen
 import app.animix.ui.theme.AniMixTheme
 import app.animix.ui.theme.at
 import app.animix.ui.theme.AniMixMotion
+import app.animix.ui.theme.WinterSnow
+import app.animix.ui.theme.activeWinterTheme
+import app.animix.ui.theme.rememberWinterSeason
 import coil3.ImageLoader
 import coil3.compose.setSingletonImageLoaderFactory
 import coil3.disk.DiskCache
@@ -116,10 +109,7 @@ import coil3.memory.MemoryCache
 import coil3.network.ktor3.KtorNetworkFetcherFactory
 import coil3.request.crossfade
 import io.ktor.client.HttpClient
-import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
-import androidx.compose.ui.draw.clipToBounds
-import kotlin.math.roundToInt
 import okio.Path.Companion.toPath
 
 @Composable
@@ -157,10 +147,13 @@ fun App(graph: AppGraph, navigator: Navigator = remember { Navigator() }, startL
     }
 
     val level by graph.level.collectAsState()
-    AniMixTheme(settings.themeMode.at(level.level), settings.animationsEnabled, settings.batterySaver, settings.liquidGlass) {
+    val reviewed by remember(graph) { graph.library.state.map { it.reviewedYears }.distinctUntilChanged() }
+        .collectAsState(graph.library.state.value.reviewedYears)
+    val winter = activeWinterTheme(settings.winterThemeYear, rememberWinterSeason(), reviewed)
+    AniMixTheme(settings.themeMode.at(level.level), settings.animationsEnabled, settings.batterySaver, settings.liquidGlass, winter = winter) {
       app.animix.ui.components.ProvideGlassLight(live = !settings.staticGlint && settings.liquidGlass && !settings.batterySaver) {
         if (initialized) {
-            AppShell(graph, navigator, onExit)
+            AppShell(graph, navigator, onExit, winter)
             app.animix.ui.screens.profile.HorizonIncoming(graph, navigator)
             app.animix.ui.screens.profile.PairRequestDialog(graph)
             app.animix.ui.screens.profile.ServerPauseNotice(graph, navigator)
@@ -214,7 +207,7 @@ fun Ambient(imageUrl: String?) {
  */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
-private fun AppShell(graph: AppGraph, navigator: Navigator, onExit: () -> Unit) {
+private fun AppShell(graph: AppGraph, navigator: Navigator, onExit: () -> Unit, winter: Boolean) {
     val colors = AniMixTheme.colors
     val haze = rememberHazeState()
     val ambient = remember { AmbientState() }
@@ -259,28 +252,34 @@ private fun AppShell(graph: AppGraph, navigator: Navigator, onExit: () -> Unit) 
                 (current is Route.Watch || current is Route.Offline || current is Route.WatchFlow)
             val pip by app.animix.data.playback.PictureInPicture.active.collectAsState()
             val showBar = current !is Route.YearInReview && !playerLandscape && !pip
-            Box(Modifier.fillMaxSize().then(if (LocalUiPerformance.current.batterySaver) Modifier else Modifier.hazeSource(haze))) {
-                AmbientBackdrop(ambient.imageUrl)
-                val motion = LocalUiPerformance.current.animations
-                val backShape = RoundedCornerShape((28 * backProgress).dp)
-                Box(Modifier.fillMaxSize().then(if (motion && backProgress > 0f) Modifier.graphicsLayer {
-                    val p = backProgress
-                    scaleX = 1f - 0.08f * p; scaleY = scaleX
-                    translationX = (if (backFromRight) -1f else 1f) * 18.dp.toPx() * p
-                    shape = backShape; clip = true
-                } else Modifier)) {
-                    Content(graph, navigator, if (pip) PaddingValues(0.dp) else PaddingValues(top = statusBar, bottom = navBar + if (showBar) BottomBarSpace else 0.dp))
+            NavigationOptics(showBar && LocalUiPerformance.current.liquid) { opticalSource ->
+                Box(Modifier.fillMaxSize().zIndex(-1f).then(opticalSource).then(if (LocalUiPerformance.current.batterySaver) Modifier else Modifier.hazeSource(haze)).background(colors.background)) {
+                    AmbientBackdrop(ambient.imageUrl, imageWeight = if (winter) 0.35f else 1f)
+                    if (winter) WinterSnow(Modifier.matchParentSize())
+                    val motion = LocalUiPerformance.current.animations
+                    val backShape = RoundedCornerShape((28 * backProgress).dp)
+                    Box(Modifier.fillMaxSize().then(if (motion && backProgress > 0f) Modifier.graphicsLayer {
+                        val p = backProgress
+                        scaleX = 1f - 0.08f * p; scaleY = scaleX
+                        translationX = (if (backFromRight) -1f else 1f) * 18.dp.toPx() * p
+                        shape = backShape; clip = true
+                    } else Modifier)) {
+                        CompositionLocalProvider(LocalRecordedPage provides true) {
+                            Content(graph, navigator, if (pip) PaddingValues(0.dp) else PaddingValues(top = statusBar, bottom = navBar + if (showBar) BottomBarSpace else 0.dp))
+                        }
+                    }
                 }
+                // Keeps the status bar readable over scrolled content.
+                Box(
+                    Modifier.fillMaxWidth().height(statusBar + 12.dp)
+                        .background(Brush.verticalGradient(listOf(colors.background.copy(alpha = 0.85f), Color.Transparent))),
+                )
+                // «Итоги года» are full screen, like stories.
+                if (showBar) NewSenseNavigation(navigator.tab, navigator::select,
+                    Modifier.align(Alignment.BottomCenter).navigationBarsPadding())
+                app.animix.ui.components.PosterMenuHost(posterMenu, posterActions, topInset = statusBar, bottomInset = navBar)
+                AchievementToastHost(graph, Modifier.align(Alignment.TopCenter))
             }
-            // Keeps the status bar readable over scrolled content.
-            Box(
-                Modifier.fillMaxWidth().height(statusBar + 12.dp)
-                    .background(Brush.verticalGradient(listOf(colors.background.copy(alpha = 0.85f), Color.Transparent))),
-            )
-            // «Итоги года» are full screen, like stories.
-            if (showBar) BottomBar(navigator, Modifier.align(Alignment.BottomCenter).navigationBarsPadding())
-            app.animix.ui.components.PosterMenuHost(posterMenu, posterActions, topInset = statusBar, bottomInset = navBar)
-            AchievementToastHost(graph, Modifier.align(Alignment.TopCenter))
             SaveErrorBar(graph, Modifier.align(Alignment.TopCenter).padding(top = statusBar + 8.dp))
         }
     }
@@ -300,14 +299,13 @@ private fun SaveErrorBar(graph: AppGraph, modifier: Modifier = Modifier) {
     }
 }
 
-private val BottomBarSpace = 92.dp
-
-/** How much wider than the others the chosen tab is, for its name. */
-private const val SelectedShare = 2.3f
+private val BottomBarSpace = 76.dp
 
 @Composable
 private fun Content(graph: AppGraph, navigator: Navigator, padding: PaddingValues) {
     val holder = rememberSaveableStateHolder()
+    val catalogSource by remember(graph) { graph.settings.state.map { it.catalogSource }.distinctUntilChanged() }
+        .collectAsState(graph.settings.state.value.catalogSource)
     val screenKey = navigator.tab.name + "/" + (navigator.current?.key ?: "root")
     // Remember which route each key showed, so a screen can still draw while it animates out.
     val routes = remember { HashMap<String, Route?>() }
@@ -341,9 +339,11 @@ private fun Content(graph: AppGraph, navigator: Navigator, padding: PaddingValue
         },
         modifier = Modifier.fillMaxSize(),
     ) { key ->
-        holder.SaveableStateProvider(key) {
-            val route = routes[key]
-            val tab = Tab.valueOf(key.substringBefore('/'))
+        val route = routes[key]
+        val tab = Tab.valueOf(key.substringBefore('/'))
+        val catalogScreen = route is Route.Detail || route is Route.Catalog || route is Route.Search ||
+            route is Route.Reviews || route == Route.Collections || (route == null && (tab == Tab.Home || tab == Tab.Catalog))
+        holder.SaveableStateProvider(if (catalogScreen) "$key/${catalogSource.name}" else key) {
             CompositionLocalProvider(LocalScreenKey provides key) {
             Box(Modifier.fillMaxSize()) {
                 when {
@@ -381,121 +381,6 @@ private fun Content(graph: AppGraph, navigator: Navigator, padding: PaddingValue
                 }
             }
             }
-        }
-    }
-}
-
-/**
- * Floating glass navigation. The chosen tab is a wider slot with its icon and name, so where one is
- * reads in words; the others are icons. Everything that moves is driven by one value per tab (how
- * chosen it is, 0..1): the slot widths, the pill and the name are all read from it while laying out
- * and drawing, so they can never drift apart. The pill is a blend of the slots it is leaving and
- * entering; with liquid glass its edge in the direction of travel runs ahead and the other lags, so it
- * stretches like a drop and settles without bouncing. The name unrolls from the icon as its slot
- * widens instead of appearing at full width.
- */
-@Composable
-private fun BottomBar(navigator: Navigator, modifier: Modifier = Modifier) {
-    val colors = AniMixTheme.colors
-    val shape = AniMixTheme.shapes.pill
-    val tabs = Tab.entries
-    val liquid = LocalUiPerformance.current.liquid
-    val haptics = app.animix.ui.components.rememberHaptics()
-    // How chosen each tab is. One spring for all of them: what one tab gives up, the other takes.
-    val chosen = tabs.map { tab -> animateFloatAsState(if (navigator.tab == tab) 1f else 0f, AniMixMotion.selectionSpring()) }
-    fun share(index: Int) = 1f + (SelectedShare - 1f) * chosen[index].value
-    Box(
-        modifier
-            .padding(horizontal = 16.dp, vertical = 12.dp)
-            .widthIn(max = 440.dp)
-            .fillMaxWidth()
-            .dropShadow(shape, Shadow(radius = 24.dp, color = Color.Black.copy(alpha = if (colors.isDark) 0.35f else 0.08f), offset = DpOffset(0.dp, 8.dp)))
-            .navigationGlass()
-            .padding(6.dp),
-    ) {
-        // The pill: measured and placed from the same values as the slots, in the layout pass.
-        Box(Modifier.layout { measurable, constraints ->
-                val total = tabs.indices.sumOf { share(it).toDouble() }.toFloat()
-                val bar = constraints.maxWidth
-                var left = 0f; var right = 0f; var leftWeight = 0f; var rightWeight = 0f; var plain = 0f
-                var x = 0f
-                // A drop: its left edge keeps to the leftmost tab that is still chosen, its right edge to the rightmost.
-                val pull = if (liquid) 3f else 0f
-                val before = FloatArray(tabs.size); val after = FloatArray(tabs.size)
-                for (i in tabs.indices) before[i] = (if (i > 0) before[i - 1] + chosen[i - 1].value else 0f)
-                for (i in tabs.indices.reversed()) after[i] = (if (i < tabs.lastIndex) after[i + 1] + chosen[i + 1].value else 0f)
-                for (i in tabs.indices) {
-                    val width = bar * share(i) / total
-                    val f = chosen[i].value.coerceAtLeast(0f)
-                    val l = f * (1f + pull * after[i].coerceAtLeast(0f)); val r = f * (1f + pull * before[i].coerceAtLeast(0f))
-                    left += l * x; leftWeight += l
-                    right += r * (x + width); rightWeight += r
-                    plain += f * width
-                    x += width
-                }
-                val start = if (leftWeight > 0f) left / leftWeight else 0f
-                val end = if (rightWeight > 0f) right / rightWeight else bar.toFloat()
-                val width = (end - start).coerceAtLeast(1f)
-                val placeable = measurable.measure(androidx.compose.ui.unit.Constraints.fixed(width.roundToInt(), 48.dp.roundToPx()))
-                layout(bar, placeable.height) {
-                    placeable.placeWithLayer(0, 0) {
-                        translationX = start
-                        // A stretched drop gets a touch thinner.
-                        scaleY = 1f - ((width / plain.coerceAtLeast(1f)) - 1f).coerceIn(0f, 0.6f) * 0.14f
-                    }
-                }
-            }
-            .clip(shape).background(colors.accentSoft).liquidSheen().rim(shape, accent = true))
-        Layout(
-            content = {
-                tabs.forEachIndexed { index, tab ->
-                    val selected = navigator.tab == tab
-                    val interaction = remember { MutableInteractionSource() }
-                    val tint by animateColorAsState(if (selected) {
-                        if (colors.isDark) colors.accent else colors.accentText
-                    } else colors.textSecondary, tween(AniMixMotion.Standard))
-                    // The newly chosen icon gives a small spring bounce as the drop arrives (CineMix 1.0.8).
-                    val bounce = remember { androidx.compose.animation.core.Animatable(1f) }
-                    val motion = LocalUiPerformance.current.animations
-                    var settled by remember { androidx.compose.runtime.mutableStateOf(false) }
-                    LaunchedEffect(selected) {
-                        // Not on the first frame: only a change of tab bounces, not opening the app.
-                        if (selected && motion && settled) { bounce.snapTo(0.88f); bounce.animateTo(1f, androidx.compose.animation.core.spring(dampingRatio = 0.55f, stiffness = 600f)) }
-                        settled = true
-                    }
-                    Row(
-                        Modifier.selectable(selected, interaction, indication = null, role = Role.Tab) { if (!selected) haptics.tick(); navigator.select(tab) }
-                            .focusOutline(interaction, shape),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(tab.icon, tab.label, Modifier.pressScale(interaction, pressed = 0.86f)
-                            .graphicsLayer { scaleX = bounce.value; scaleY = bounce.value }.size(22.dp), tint = tint)
-                        // The name unrolls with the slot: its width and opacity follow how chosen the tab is, so the
-                        // icon glides aside instead of jumping, and nothing ever overflows a narrow slot.
-                        Txt(tab.label, AniMixTheme.type.label, color = colors.accentText, maxLines = 1,
-                            modifier = Modifier.clearAndSetSemantics { }.clipToBounds().layout { measurable, _ ->
-                                val text = measurable.measure(androidx.compose.ui.unit.Constraints())
-                                val shown = ((chosen[index].value - 0.3f) / 0.7f).coerceIn(0f, 1f)
-                                val gap = 6.dp.roundToPx()
-                                layout(((text.width + gap) * shown).roundToInt(), text.height) {
-                                    text.placeWithLayer(gap, 0) { alpha = shown * shown }
-                                }
-                            })
-                    }
-                }
-            },
-            modifier = Modifier.fillMaxWidth().selectableGroup(),
-        ) { measurables, constraints ->
-            val total = tabs.indices.sumOf { share(it).toDouble() }.toFloat()
-            val height = 48.dp.roundToPx()
-            var x = 0f
-            val placed = measurables.mapIndexed { index, measurable ->
-                val left = x.roundToInt()
-                x += constraints.maxWidth * share(index) / total
-                measurable.measure(androidx.compose.ui.unit.Constraints.fixed((x.roundToInt() - left).coerceAtLeast(0), height)) to left
-            }
-            layout(constraints.maxWidth, height) { placed.forEach { (placeable, left) -> placeable.place(left, 0) } }
         }
     }
 }

@@ -17,19 +17,25 @@ import kotlinx.coroutines.sync.withLock
 @Serializable
 enum class ThemeMode(val label: String, val unlockLevel: Int = 0) {
     System("Как в системе"),
-    Dusk("Horizon Dusk"),
-    Dawn("Horizon Dawn"),
+    Dusk("Blueberry"),
+    Dawn("Glacier"),
     Ice("Horizon Noon", 3),
     Coal("Horizon Midnight", 7),
 }
 
-/** The launcher and window icon, one for each theme; turquoise ones open with their themes. */
+/** The launcher and window icons. Noon and Midnight open with their themes. */
 @Serializable
 enum class AppIcon(val label: String, val unlockLevel: Int = 0) {
     Classic("Классика"),
-    Dawn("Светлая"),
+    Dawn("Рассвет"),
     Ice("Полдень", 3),
     Coal("Полночь", 7),
+}
+
+@Serializable
+enum class CatalogSource(val label: String) {
+    MyAnimeList("MyAnimeList"),
+    Shikimori("Shikimori"),
 }
 
 /** «Производительность → Вид плеера»: everything of «Плеер+», or a plain, lighter player. */
@@ -42,6 +48,8 @@ enum class PlayerMode(val label: String) {
 @Serializable
 data class Settings(
     val themeMode: ThemeMode = ThemeMode.System,
+    val winterThemeYear: Int? = null,
+    val catalogSource: CatalogSource = CatalogSource.MyAnimeList,
     // Off for new installs: the viewer turns them on (and earns the settings achievements).
     // Existing preferences are stored explicitly, so changing these defaults never flips them.
     val skipOpenings: Boolean = false,
@@ -66,6 +74,8 @@ data class Settings(
     val ambientGlow: Boolean = true,
     /** Quality for downloads; asked on the first download, changeable in settings. */
     val downloadQuality: String? = null,
+    val wifiDownloadSlots: Int = 2,
+    val mobileDownloadSlots: Int = 2,
     /** «Экспериментальные функции»: the AniPulse weekly digest, off until the viewer opts in. */
     val experimentalPulse: Boolean = false,
     val reviewMusicEnabled: Boolean = true,
@@ -73,6 +83,7 @@ data class Settings(
     val experimentalPicks: Boolean = false,
     /** The update version the viewer put off with «Позже»; a newer one is offered again. */
     val dismissedUpdate: String? = null,
+    val dismissedWhatsNew: String? = null,
     /** «Плеер+» (glass, glow, picture-in-picture) or the simplified player; speed and swipes are in both. */
     val playerMode: PlayerMode = PlayerMode.Plus,
     /** Playback speed of both players, kept for the next episode. */

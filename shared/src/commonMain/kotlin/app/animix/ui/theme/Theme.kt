@@ -40,16 +40,18 @@ object AniMixTheme {
 fun ThemeMode.at(level: Int): ThemeMode = if (level >= unlockLevel) this else ThemeMode.System
 
 fun themeColors(mode: ThemeMode, systemDark: Boolean): AniMixColors = when (mode) {
-    ThemeMode.System -> if (systemDark) HorizonDusk else HorizonDawn
-    ThemeMode.Dusk -> HorizonDusk
-    ThemeMode.Dawn -> HorizonDawn
+    ThemeMode.System -> if (systemDark) NewSenceBlueberry else NewSenceGlacier
+    ThemeMode.Dusk -> NewSenceBlueberry
+    ThemeMode.Dawn -> NewSenceGlacier
     ThemeMode.Ice -> HorizonIce
     ThemeMode.Coal -> HorizonCoal
 }
 
 @Composable
-fun AniMixTheme(mode: ThemeMode, animationsEnabled: Boolean = true, batterySaver: Boolean = false, liquidGlass: Boolean = true, content: @Composable () -> Unit) {
-    val colors = themeColors(mode, isSystemInDarkTheme())
+fun AniMixTheme(mode: ThemeMode, animationsEnabled: Boolean = true, batterySaver: Boolean = false, liquidGlass: Boolean = true,
+    winter: Boolean = false, content: @Composable () -> Unit) {
+    val base = themeColors(mode, isSystemInDarkTheme())
+    val colors = if (winter) if (base.isDark) WinterDark else WinterLight else base
     val type = rememberAniMixType(colors)
     val ripple = LocalRippleConfiguration.current.takeIf { animationsEnabled && !batterySaver }
     CompositionLocalProvider(LocalColors provides colors, LocalType provides type,

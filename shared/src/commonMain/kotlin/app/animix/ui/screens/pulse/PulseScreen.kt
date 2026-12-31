@@ -144,7 +144,7 @@ fun PulseScreen(graph: AppGraph, navigator: Navigator, padding: PaddingValues) {
 }
 
 /**
- * The top of the issue: the week's dates, the mascot greeting it, the opening paragraph and the week
+ * The top of the issue: the week's dates, the opening paragraph and the week
  * in one quiet line of numbers. The paragraph is the heart of the digest; numbers only support it.
  */
 @Composable
@@ -153,16 +153,9 @@ private fun Masthead(digest: WeeklyDigest, issue: PulseIssue, loading: Boolean) 
     val week = digest.week
     Column(Modifier.fillMaxWidth().clip(AniMixTheme.shapes.large).background(colors.accentSoft).rim(AniMixTheme.shapes.large, accent = true)
         .padding(start = 20.dp, end = 12.dp, top = 18.dp, bottom = 20.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Txt("Выпуск · ${weekLabel(week.start)}", AniMixTheme.type.label, color = colors.accentText)
-                Spacer(Modifier.height(6.dp))
-                Txt("Ваша аниме-неделя", AniMixTheme.type.title)
-            }
-            // The mascot greets the issue: small, at the edge, never over the text or the numbers.
-            AniMixMascot(Modifier.padding(start = 8.dp).size(width = 64.dp, height = 96.dp),
-                pose = if (week.minutes > 0) MascotPose.Happy else MascotPose.Welcome)
-        }
+        Txt("Выпуск · ${weekLabel(week.start)}", AniMixTheme.type.label, color = colors.accentText)
+        Spacer(Modifier.height(6.dp))
+        Txt("Ваша аниме-неделя", AniMixTheme.type.title)
         Spacer(Modifier.height(10.dp))
         Txt(issue.intro, AniMixTheme.type.body, color = colors.textPrimary, modifier = Modifier.padding(end = 8.dp))
         if (loading && issue.lead == null) Txt("Собираем новости недели…", AniMixTheme.type.caption, modifier = Modifier.padding(top = 8.dp))

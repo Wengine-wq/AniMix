@@ -120,6 +120,13 @@ private const val SecondsPerDay = 86_400
 
 data class ProfileLevel(val level: Int, val xp: Long, val progressXp: Long, val nextLevelXp: Long) {
     val fraction: Float get() = (progressXp.toFloat() / nextLevelXp).coerceIn(0f, 1f)
+
+    /** Share of the experience between two reward milestones. */
+    internal fun rewardFraction(previous: Int, target: Int): Float {
+        val start = levelThreshold(previous)
+        val end = levelThreshold(target)
+        return ((xp - start).toFloat() / (end - start)).coerceIn(0f, 1f)
+    }
 }
 
 /** XP for one episode confirmed by playback for the first time. */
@@ -167,15 +174,20 @@ fun LibraryData.xpSources(earnedAchievements: Int): XpSources = XpSources(
 /** Unique minutes + unique episode completions + days in a row + permanent awards; seeking/replays add no XP. */
 fun LibraryData.level(earnedAchievements: Int): ProfileLevel {
     val xp = xpSources(earnedAchievements).total
-    // Level costs rise from 150 to 550 XP, then stay at 550 to keep later rewards reachable.
-    fun threshold(level: Int): Long {
-        val n = level.toLong() - 1
-        val rising = minOf(n, 5)
-        return rising * 150 + rising * (rising - 1) * 50 + (n - rising) * 550
-    }
     var low = 1
     var high = 2
-    while (threshold(high) <= xp && high < 1_000_000) high *= 2
-    while (low + 1 < high) { val mid = low + (high - low) / 2; if (threshold(mid) <= xp) low = mid else high = mid }
-    return ProfileLevel(low, xp, xp - threshold(low), threshold(low + 1) - threshold(low))
+    while (levelThreshold(high) <= xp && high < 1_000_000) high *= 2
+    while (low + 1 < high) {
+        val mid = low + (high - low) / 2
+        if (levelThreshold(mid) <= xp) low = mid else high = mid
+    }
+    val start = levelThreshold(low)
+    return ProfileLevel(low, xp, xp - start, levelThreshold(low + 1) - start)
+}
+
+// Level costs rise from 150 to 550 XP, then stay at 550 to keep later rewards reachable.
+private fun levelThreshold(level: Int): Long {
+    val n = level.toLong() - 1
+    val rising = minOf(n, 5)
+    return rising * 150 + rising * (rising - 1) * 50 + (n - rising) * 550
 }

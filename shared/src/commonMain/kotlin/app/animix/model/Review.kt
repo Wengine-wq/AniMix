@@ -4,7 +4,7 @@ import app.animix.core.RichText
 import kotlinx.serialization.Serializable
 
 @Serializable
-enum class ReviewSource(val label: String) { Yummy("YummyAnime"), Shikimori("Shikimori") }
+enum class ReviewSource(val label: String) { Yummy("YummyAnime"), MyAnimeList("MyAnimeList"), Shikimori("Shikimori") }
 
 /** A review (YummyAnime) or a discussion comment (Shikimori), as plain text. */
 @Serializable

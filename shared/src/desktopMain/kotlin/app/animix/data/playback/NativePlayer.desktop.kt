@@ -266,7 +266,14 @@ internal class DesktopNativePlayer : NativePlayer {
         seekTarget = target
         seekStarted = System.nanoTime()
         mutable.update { it.copy(ended = false, positionMs = target, seeking = true) }
-        commands.launch { if (!released) engine.controls().setTime(target) }
+        commands.launch {
+            if (released) return@launch
+            engine.controls().setTime(target)
+            // LibVLC may withhold TimeChanged until playback resumes. The timeline remains usable on pause.
+            if (!requestedPlay && seekTarget == target) {
+                mutable.update { if (it.positionMs == target) it.copy(seeking = false) else it }
+            }
+        }
     }
     override fun setVolume(volume: Float) {
         if (released) return
@@ -367,18 +374,34 @@ private val glowScrim by lazy { org.jetbrains.skia.Paint().apply { color = 0x590
     }
 }
 
-@Composable actual fun rememberFrameBackdrop(player: NativePlayer, enabled: Boolean): androidx.compose.ui.graphics.ImageBitmap? {
+@Composable actual fun rememberFrameBackdrop(player: NativePlayer, enabled: Boolean, optical: Boolean): androidx.compose.ui.graphics.ImageBitmap? {
+    if (!enabled) return null
     val sink = (player as DesktopNativePlayer).frames
     var backdrop by androidx.compose.runtime.remember(player) { androidx.compose.runtime.mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
-    androidx.compose.runtime.LaunchedEffect(player, enabled) {
-        if (!enabled) { backdrop = null; return@LaunchedEffect }
+    androidx.compose.runtime.LaunchedEffect(player, optical) {
         var shown: org.jetbrains.skia.Image? = null
+        var sampled = -1L
         while (isActive) {
-            // current() refreshes the full frame on the UI thread; glow() then scales it down.
-            // The same glow (a paused picture) is not copied again, so the glass never flickers.
-            sink.current()
-            sink.glow()?.takeIf { it !== shown }?.let { shown = it; backdrop = org.jetbrains.skia.Bitmap.makeFromImage(it).asComposeImageBitmap() }
-            delay(600)
+            val frame = sink.frames.value
+            val image = sink.current()
+            if (optical) {
+                if (image != null && sampled != frame) {
+                    val width = 240
+                    val height = (width * image.height / image.width).coerceIn(60, 240)
+                    org.jetbrains.skia.Surface.makeRasterN32Premul(width, height).use { surface ->
+                        surface.canvas.drawImageRect(image, Rect.makeWH(image.width.toFloat(), image.height.toFloat()),
+                            Rect.makeWH(width.toFloat(), height.toFloat()), videoSampling, null, true)
+                        surface.makeImageSnapshot().use { backdrop = org.jetbrains.skia.Bitmap.makeFromImage(it).asComposeImageBitmap() }
+                    }
+                    sampled = frame
+                }
+            } else {
+                sink.glow()?.takeIf { it !== shown }?.let {
+                    shown = it
+                    backdrop = org.jetbrains.skia.Bitmap.makeFromImage(it).asComposeImageBitmap()
+                }
+            }
+            delay(if (optical) 78 else 600)
         }
     }
     return backdrop

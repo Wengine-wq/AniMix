@@ -10,6 +10,8 @@ import io.ktor.client.request.HttpRequestData
 import io.ktor.client.request.HttpResponseData
 import io.ktor.http.*
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.test.*
 import kotlin.test.*
 
@@ -91,19 +93,35 @@ class HlsDownloadTest {
     }
     @Test fun pausedHlsReusesCompletedPartsAfterTokenRefresh() = runTest {
         val files = files(); val requested = mutableListOf<String>(); var assembled = 0
+        val firstRequestStarted = CompletableDeferred<Unit>()
         val http = client { request ->
             assertEquals("https://player.test/", request.headers[HttpHeaders.Referrer])
             assertEquals("AniMixTest", request.headers[HttpHeaders.UserAgent])
-            requested += request.url.encodedPath
-            if (request.url.encodedPath.endsWith(".m3u8")) respond("#EXTM3U\n#EXTINF:3,\na.ts?sig=${request.url.parameters["sig"]}\n#EXTINF:3,\nb.ts?sig=new\n#EXT-X-ENDLIST")
-            else respond("segment-${request.url.encodedPath}")
+            val path = request.url.encodedPath
+            val sig = request.url.parameters["sig"]
+            requested += path
+            when {
+                path.endsWith(".m3u8") -> respond("#EXTM3U\n#EXTINF:3,\na.ts?sig=$sig\n#EXTINF:3,\nb.ts?sig=$sig\n#EXT-X-ENDLIST")
+                sig == "old" && path == "/a.ts" -> {
+                    firstRequestStarted.complete(Unit)
+                    awaitCancellation()
+                }
+                else -> {
+                    if (sig == "old") firstRequestStarted.await()
+                    respond("segment-$path")
+                }
+            }
         }
         try {
-            val pipeline = HlsDownload(http, files, assembler(files) { assembled++; assertFalse("https://" in it) })
+            val pipeline = HlsDownload(http, files, assembler(files) { assembled++; assertFalse("https://" in it) }, parallelism = { 2 })
             assertFailsWith<CancellationException> { pipeline.download(stream("index.m3u8?sig=old"), "job", "720p") { done, _, _, _ -> if (done == 1) throw CancellationException("pause") } }
             assertFalse(files.exists("job.mp4"))
+            assertFalse(files.exists("work/job/resource-000000.ts"))
+            assertEquals("segment-/b.ts", files.read("work/job/resource-000001.ts"))
             assertEquals("job.mp4", pipeline.download(stream("index.m3u8?sig=new"), "job", "720p") { _, _, _, _ -> })
-            assertEquals(1, requested.count { it == "/a.ts" }); assertEquals(1, assembled)
+            assertEquals(2, requested.count { it == "/a.ts" })
+            assertEquals(1, requested.count { it == "/b.ts" })
+            assertEquals(1, assembled)
             assertFalse(files.exists("work/job")); assertEquals("assembled", files.read("job.mp4"))
         } finally { http.close(); clean(files) }
     }
@@ -131,7 +149,9 @@ class HlsDownloadTest {
             respond("def", HttpStatusCode.PartialContent, headersOf(HttpHeaders.ContentRange to listOf("bytes 3-5/6"), HttpHeaders.ContentLength to listOf("3"), HttpHeaders.ETag to listOf("\"v1\"")))
         }
         try {
-            HlsDownload(http, files, assembler(files)).download(stream("video.mp4"), "job", "720p") { _, _, _, _ -> }
+            var size: Long? = null
+            HlsDownload(http, files, assembler(files)).download(stream("video.mp4"), "job", "720p", onFileSize = { size = it }) { _, _, _, _ -> }
+            assertEquals(6L, size)
             assertEquals("abcdef", files.read("job.mp4"))
         } finally { http.close(); clean(files) }
     }

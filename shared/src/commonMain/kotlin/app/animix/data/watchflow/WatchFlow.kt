@@ -71,8 +71,8 @@ data class FlowState(
 /** Unknown or invalid skip metadata never manufactures a saving in the planner. */
 fun flowSkipPlan(item: FlowEpisode, durationMs: Long = item.durationMs): SkipPlan {
     fun valid(range: SkipRange?, ending: Boolean): SkipRange? = range?.takeIf {
-        it.start >= 0 && it.length > 0 && (it.start.toLong() + it.length) * 1000 <= durationMs &&
-            it.length.toLong() * 1000 <= durationMs / 2 && (!ending || it.start.toLong() * 1000 > durationMs / 2)
+        it.startMs in 0 until it.endMs && it.endMs <= durationMs &&
+            it.endMs - it.startMs <= durationMs / 2 && (!ending || it.startMs > durationMs / 2)
     }
     return SkipPlan(valid(item.episode.opening, false), valid(item.episode.ending, true))
 }
@@ -82,7 +82,7 @@ fun flowDuration(item: FlowEpisode, options: FlowOptions, positionMs: Long = ite
     val start = positionMs.coerceIn(0, duration)
     val plan = flowSkipPlan(item)
     val ranges = listOfNotNull(plan.opening.takeIf { options.skipOpenings }, plan.ending.takeIf { options.skipEndings })
-        .map { maxOf(start, it.start * 1000L) to minOf(duration, it.end * 1000L) }
+        .map { maxOf(start, it.startMs) to minOf(duration, it.endMs) }
         .filter { it.second > it.first }.sortedBy { it.first }
     var excluded = 0L
     var previousEnd = start

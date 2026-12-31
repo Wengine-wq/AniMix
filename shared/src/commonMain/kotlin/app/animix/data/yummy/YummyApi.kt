@@ -1,6 +1,8 @@
 package app.animix.data.yummy
 
 import app.animix.core.AppJson
+import app.animix.data.shikimori.CatalogOrder
+import app.animix.data.shikimori.CatalogQuery
 import io.ktor.client.HttpClient
 import io.ktor.client.request.get
 import io.ktor.client.request.header
@@ -63,6 +65,7 @@ internal class YummyRelease(
 ) {
     /** YummyAnime uses 0 for "no Shikimori entry". */
     val shikimoriId: Int? get() = remote_ids?.shikimori_id?.takeIf { it > 0 }
+    val malId: Int? get() = remote_ids?.myanimelist_id?.takeIf { it > 0 }
 }
 
 @Serializable
@@ -127,6 +130,35 @@ internal class YummyApi(
     suspend fun anime(animeId: Int): YummyRelease =
         get("$baseUrl/anime/$animeId", YummyRelease.serializer()) {}
 
+    suspend fun catalog(query: CatalogQuery): List<YummyRelease> =
+        get("$baseUrl/anime", ListSerializer(YummyRelease.serializer())) {
+            parameter("limit", query.limit)
+            parameter("offset", (query.page.toLong() - 1).coerceAtLeast(0) * query.limit)
+            if (query.kinds.isNotEmpty()) parameter("types", query.kinds.joinToString(","))
+            when (query.status) {
+                "released" -> parameter("status", 0)
+                "ongoing" -> parameter("status", 1)
+                "anons" -> parameter("status", 2)
+            }
+            query.season?.toIntOrNull()?.let { year ->
+                parameter("from_year", year)
+                parameter("to_year", year)
+            }
+            when (query.order) {
+                CatalogOrder.Popularity -> Unit
+                CatalogOrder.Ranked -> parameter("sort", "rating")
+                CatalogOrder.AiredOn -> parameter("sort", "year")
+                CatalogOrder.Name -> parameter("sort", "title")
+            }
+            if (query.order != CatalogOrder.Popularity) parameter("sort_forward", query.order == CatalogOrder.Name)
+        }
+
+    suspend fun byMalIds(ids: List<Int>): List<YummyRelease> =
+        get("$baseUrl/anime", ListSerializer(YummyRelease.serializer())) {
+            parameter("mal_ids", ids.joinToString(","))
+            parameter("limit", ids.size * 2)
+        }
+
     suspend fun reviews(animeId: Int, limit: Int = 20): List<YummyReview> =
         get("$baseUrl/anime/$animeId/reviews", YummyReviews.serializer()) { parameter("limit", limit) }.reviews
 
@@ -140,6 +172,7 @@ internal class YummyApi(
     ): T {
         val text = http.get(url) {
             header("X-Application", applicationToken)
+            header("Lang", "ru")
             block()
         }.bodyAsText()
         return AppJson.decodeFromString(YummyEnvelope.serializer(serializer), text).response

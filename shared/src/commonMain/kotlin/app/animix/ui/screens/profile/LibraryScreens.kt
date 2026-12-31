@@ -41,8 +41,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.ui.draw.clip
 import app.animix.ui.components.IconCircle
 import app.animix.ui.components.Txt
-import app.animix.ui.components.MascotMessage
-import app.animix.ui.components.MascotPose
+import app.animix.ui.components.MessageState
 import app.animix.ui.icons.AniMixIcons
 import app.animix.ui.navigation.Navigator
 import app.animix.ui.navigation.Route
@@ -192,5 +191,6 @@ private fun WatchingWeek(graph: AppGraph, entries: List<LibraryEntry>, navigator
 
 @Composable
 private fun EmptyLibrary(title: String, message: String, onExplore: () -> Unit) {
-    MascotMessage(title, message, MascotPose.Welcome, onExplore = onExplore)
+    MessageState(title, message = message, icon = AniMixIcons.Bookmark, actionLabel = "Открыть каталог",
+        onAction = onExplore, actionIcon = AniMixIcons.Search)
 }

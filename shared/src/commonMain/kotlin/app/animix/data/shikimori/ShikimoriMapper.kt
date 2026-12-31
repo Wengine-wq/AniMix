@@ -120,7 +120,7 @@ internal fun NewsTopicDto.toNews(): app.animix.model.NewsItem? {
 
 internal fun GenreDto.toGenre(): Genre? {
     val label = russian?.takeIf(String::isNotBlank) ?: return null
-    return Genre(id = id, title = label, isDemographic = kind == "demographic")
+    return Genre(id = id, title = label, isDemographic = kind == "demographic", isTheme = kind == "theme")
 }
 
 private val bbTag = Regex("""\[/?[a-z_]+(?:=[^\]]*)?]""", RegexOption.IGNORE_CASE)

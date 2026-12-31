@@ -10,8 +10,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.background
 import app.animix.ui.components.AniMixSheet
-import app.animix.ui.components.MascotMessage
-import app.animix.ui.components.MascotPose
 import app.animix.ui.components.PrimaryButton
 import app.animix.ui.components.SecondaryButton
 
@@ -142,13 +140,20 @@ fun CatalogScreen(
         kinds = kinds, order = order, genreIds = genres, season = season,
         search = search.trim().ifEmpty { null }, page = 1,
     )
-    val genreList = rememberLoad(Unit) { graph.shikimori.genres() }
+    val genreList = rememberLoad(Unit) { graph.anime.genres() }
     val recentSearches = graph.settings.state.collectAsState().value.recentSearches
     // Loaded pages outlive the screen, so «Назад» returns to the same results and scroll position.
     val paging = remember(query) { cachedPaging(graph, query) }
     val userFiltered = kinds != preset.kinds || genres.any { it !in preset.genreIds } || (season != null && season != preset.season)
     val scope = rememberCoroutineScope()
     val grid = rememberLazyGridState()
+    var scrolledQuery by rememberSaveable { mutableStateOf(query.cacheKey) }
+    LaunchedEffect(query.cacheKey) {
+        if (scrolledQuery != query.cacheKey) {
+            grid.scrollToItem(0)
+            scrolledQuery = query.cacheKey
+        }
+    }
 
     LaunchedEffect(paging) {
         if (searchMode && query.search == null) return@LaunchedEffect
@@ -186,30 +191,22 @@ fun CatalogScreen(
     ) {
         item(span = { GridItemSpan(maxLineSpan) }) {
             Column {
+                val active = (if (order != preset.order) 1 else 0) + genres.size + (if (season != null) 1 else 0)
                 Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (showBack) {
-                        IconCircle(AniMixIcons.Back, onClick = { navigator.back() })
+                        IconCircle(AniMixIcons.Back, onClick = { navigator.back() }, contentDescription = "Назад")
                         Spacer(Modifier.width(12.dp))
                     }
-                    Txt(if (searchMode) "Поиск" else title, AniMixTheme.type.title, modifier = Modifier.weight(1f))
-                }
-                Spacer(Modifier.height(16.dp))
-                val active = (if (kinds.isNotEmpty()) 1 else 0) + (if (order != preset.order) 1 else 0) + genres.size + (if (season != null) 1 else 0)
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.weight(1f)) { SearchField(search, onChange = { search = it }, autoFocus = searchMode && initialSearch.isEmpty()) }
+                    Txt(if (searchMode) "Поиск" else title, if (showBack) AniMixTheme.type.title else AniMixTheme.type.display,
+                        modifier = Modifier.weight(1f), maxLines = 1)
                     if (!searchMode) {
-                        Spacer(Modifier.width(10.dp))
-                        Box {
-                            IconCircle(AniMixIcons.Filter, onClick = { moreFilters = true }, size = 48.dp, active = active > 0)
-                            if (active > 0) {
-                                Box(
-                                    Modifier.align(Alignment.TopEnd).size(18.dp).clip(CircleShape).background(AniMixTheme.colors.accent),
-                                    contentAlignment = Alignment.Center,
-                                ) { Txt("$active", AniMixTheme.type.micro, color = AniMixTheme.colors.onAccent) }
-                            }
-                        }
+                        Spacer(Modifier.width(8.dp))
+                        Chip(if (active > 0) "Фильтры · $active" else "Фильтры", selected = active > 0,
+                            onClick = { moreFilters = true }, icon = AniMixIcons.Filter, prominentSelection = true)
                     }
                 }
+                Spacer(Modifier.height(16.dp))
+                SearchField(search, onChange = { search = it }, autoFocus = searchMode && initialSearch.isEmpty())
                 if (searchMode && search.isBlank() && recentSearches.isNotEmpty()) {
                     // Before typing: the last queries that led somewhere, one tap to repeat.
                     Spacer(Modifier.height(24.dp))
@@ -225,48 +222,55 @@ fun CatalogScreen(
                         recentSearches.forEach { text -> Chip(text, selected = false, onClick = { search = text }, icon = AniMixIcons.Clock) }
                     }
                 }
-                if (!searchMode && active > 0) {
+                if (!searchMode) {
+                    Spacer(Modifier.height(12.dp))
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(kindFilters) { (label, value) ->
+                            Chip(label, selected = kinds == value, onClick = { kinds = value }, prominentSelection = true)
+                        }
+                    }
+                }
+                if (!searchMode && (order != preset.order || season != null || genres.isNotEmpty())) {
                     // What is applied right now; a tap on a chip removes that filter.
                     Spacer(Modifier.height(12.dp))
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        kindFilters.firstOrNull { it.second == kinds && kinds.isNotEmpty() }?.let { (label, _) ->
-                            item { Chip(label, selected = true, onClick = { kinds = emptyList() }, icon = AniMixIcons.Close) }
-                        }
-                        if (order != preset.order) item { Chip(order.label, selected = true, onClick = { order = preset.order }, icon = AniMixIcons.Close) }
+                        if (order != preset.order) item { Chip(order.label, selected = true, onClick = { order = preset.order }, icon = AniMixIcons.Close, prominentSelection = true) }
                         seasonFilters.firstOrNull { it.second == season }?.let { (label, _) ->
-                            item { Chip(label, selected = true, onClick = { season = null }, icon = AniMixIcons.Close) }
+                            item { Chip(label, selected = true, onClick = { season = null }, icon = AniMixIcons.Close, prominentSelection = true) }
                         }
                         val names = (genreList.value as? Load.Ready)?.value.orEmpty().associate { it.id to it.title }
-                        items(genres) { id -> Chip(names[id] ?: "Жанр", selected = true, onClick = { genres = genres - id }, icon = AniMixIcons.Close) }
+                        items(genres) { id -> Chip(names[id] ?: "Тег", selected = true, onClick = { genres = genres - id }, icon = AniMixIcons.Close, prominentSelection = true) }
                     }
                 }
                 if (moreFilters) {
                     AniMixSheet(onDismiss = { moreFilters = false }, title = "Фильтры") {
                         Column(Modifier.heightIn(max = 560.dp).verticalScroll(rememberScrollState())) {
-                            FilterTitle("Тип")
-                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                kindFilters.forEach { (label, value) -> Chip(label, selected = kinds == value, onClick = { kinds = value }) }
-                            }
                             FilterTitle("Сортировка")
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                CatalogOrder.entries.forEach { item -> Chip(item.label, selected = order == item, onClick = { order = item }) }
+                                CatalogOrder.entries.forEach { item -> Chip(item.label, selected = order == item, onClick = { order = item }, prominentSelection = true) }
                             }
                             FilterTitle("Год")
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Chip("Любой", selected = season == null, onClick = { season = null })
+                                Chip("Любой", selected = season == null, onClick = { season = null }, prominentSelection = true)
                                 seasonFilters.forEach { (label, value) ->
-                                    Chip(label, selected = season == value, onClick = { season = if (season == value) null else value })
+                                    Chip(label, selected = season == value, onClick = { season = if (season == value) null else value }, prominentSelection = true)
                                 }
                             }
-                            FilterTitle("Жанры")
                             when (val state = genreList.value) {
-                                is Load.Ready -> FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    state.value.filterNot { it.isDemographic }.forEach { genre ->
-                                        val on = genre.id in genres
-                                        Chip(genre.title, selected = on, onClick = {
-                                            genres = if (on) genres - genre.id else genres + genre.id
-                                            if (!on) graph.achievements.genreChosen(genre.id, genre.title)
-                                        })
+                                is Load.Ready -> {
+                                    val visible = state.value.filterNot { it.isDemographic }
+                                    for ((label, values) in listOf("Жанры" to visible.filterNot { it.isTheme }, "Тематики" to visible.filter { it.isTheme })) {
+                                        if (values.isEmpty()) continue
+                                        FilterTitle(label)
+                                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            values.forEach { genre ->
+                                                val on = genre.id in genres
+                                                Chip(genre.title, selected = on, onClick = {
+                                                    genres = if (on) genres - genre.id else genres + genre.id
+                                                    if (!on) graph.achievements.genreChosen(genre.id, genre.title)
+                                                }, prominentSelection = true)
+                                            }
+                                        }
                                     }
                                 }
                                 is Load.Failed -> Txt(state.error.userMessage(), AniMixTheme.type.caption)
@@ -275,7 +279,7 @@ fun CatalogScreen(
                         }
                         Spacer(Modifier.height(16.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            SecondaryButton("Сбросить", onClick = { kinds = emptyList(); order = preset.order; genres = emptyList(); season = null }, modifier = Modifier.weight(1f), icon = AniMixIcons.Refresh)
+                            SecondaryButton("Сбросить", onClick = { order = preset.order; genres = emptyList(); season = null }, modifier = Modifier.weight(1f), icon = AniMixIcons.Refresh)
                             PrimaryButton("Показать", onClick = { moreFilters = false }, modifier = Modifier.weight(1f), icon = AniMixIcons.Check)
                         }
                     }
@@ -285,7 +289,7 @@ fun CatalogScreen(
         }
 
         items(paging.items, key = { it.key }) { anime ->
-            AnimeCard(anime, onClick = {
+            AnimeCard(anime, captionOnPoster = true, onClick = {
                 // A query that led to a title is worth keeping: half-typed words never reach the list.
                 query.search?.let { found -> graph.settings.update { it.copy(recentSearches = rememberSearch(it.recentSearches, found)) } }
                 if (query.search != null) graph.achievements.openedFromSearch(anime.key)
@@ -295,7 +299,7 @@ fun CatalogScreen(
         }
 
         if (paging.loading && paging.items.isNotEmpty()) {
-            items(6) { AnimeCardPlaceholder() }
+            items(6) { AnimeCardPlaceholder(captionOnPoster = true) }
         }
         if (paging.error != null && paging.items.isNotEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
             MessageState("Не удалось загрузить следующую страницу", message = paging.error?.userMessage(),
@@ -320,12 +324,12 @@ fun CatalogScreen(
                     modifier = Modifier.fillMaxWidth().padding(top = 40.dp),
                 )
             }
-            paging.loading && paging.items.isEmpty() -> items(12) { AnimeCardPlaceholder() }
+            paging.loading && paging.items.isEmpty() -> items(12) { AnimeCardPlaceholder(captionOnPoster = true) }
             paging.endReached && paging.items.isEmpty() -> item(span = { GridItemSpan(maxLineSpan) }) {
-                MascotMessage(
+                MessageState(
                     "Ничего не нашлось",
                     message = if (query.search != null) "Попробуйте другое название или измените фильтры" else "Попробуйте изменить фильтры",
-                    pose = MascotPose.Thinking,
+                    icon = AniMixIcons.Search,
                 )
             }
         }
@@ -352,7 +356,6 @@ private fun SearchField(value: String, onChange: (String) -> Unit, autoFocus: Bo
             .height(48.dp)
             .clip(AniMixTheme.shapes.pill)
             .background(colors.surfaceRaised)
-            .border(1.dp, colors.outline, AniMixTheme.shapes.pill)
             .padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -371,8 +374,8 @@ private fun SearchField(value: String, onChange: (String) -> Unit, autoFocus: Bo
         }
         if (value.isNotEmpty()) {
             Icon(
-                AniMixIcons.Close, null,
-                Modifier.size(22.dp).clip(AniMixTheme.shapes.pill).clickable { onChange("") }.padding(2.dp),
+                AniMixIcons.Close, "Очистить поиск",
+                Modifier.size(32.dp).clip(AniMixTheme.shapes.pill).clickable { onChange("") }.padding(7.dp),
                 tint = colors.textSecondary,
             )
         }
@@ -385,13 +388,14 @@ private val StringListSaver = Saver<List<String>, String>(
 )
 private val OrderSaver = Saver<CatalogOrder, String>(save = { it.name }, restore = { CatalogOrder.valueOf(it) })
 
-private val pagingCache = LinkedHashMap<CatalogQuery, CatalogPaging>()
+private val pagingCache = LinkedHashMap<Pair<app.animix.core.CatalogSource, CatalogQuery>, CatalogPaging>()
 
 /** A few recent queries keep their pages; failed ones start over. */
 private fun cachedPaging(graph: AppGraph, query: CatalogQuery): CatalogPaging {
-    pagingCache[query]?.takeIf { it.graph === graph && it.error == null }?.let { pagingCache.remove(query); pagingCache[query] = it; return it }
+    val key = graph.settings.state.value.catalogSource to query
+    pagingCache[key]?.takeIf { it.graph === graph && it.error == null }?.let { pagingCache.remove(key); pagingCache[key] = it; return it }
     val created = CatalogPaging(graph, query)
-    pagingCache[query] = created
+    pagingCache[key] = created
     while (pagingCache.size > 6) pagingCache.remove(pagingCache.keys.first())
     return created
 }

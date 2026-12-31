@@ -16,9 +16,9 @@ android {
         applicationId = "app.animix.newhorizons"
         minSdk = 26
         targetSdk = 36
-        // versionCode only grows: 3000 + minor * 100 + patch of the "1.minor.patch re" line.
-        versionCode = 3600
-        versionName = "1.6.0"
+        // Qt 2.0.0-beta.1 shipped as 4000 under this package and the release certificate.
+        versionCode = 4014
+        versionName = "2.0.0-rc.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -44,6 +44,10 @@ android {
         release {
             isMinifyEnabled = false
             signingConfig = signingConfigs.findByName("release")
+        }
+        create("beta") {
+            initWith(getByName("release"))
+            matchingFallbacks += "release"
         }
     }
 

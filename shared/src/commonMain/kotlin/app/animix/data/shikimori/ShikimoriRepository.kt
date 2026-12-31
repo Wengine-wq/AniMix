@@ -16,8 +16,11 @@ class ShikimoriRepository internal constructor(
 ) {
     suspend fun catalog(query: CatalogQuery, forceRefresh: Boolean = false): List<Anime> =
         cache.get(query.cacheKey, ttl = 15.minutes, ListSerializer(Anime.serializer()), forceRefresh) {
-            api.animes(query).map { it.toAnime() }.filter { it.id > 0 }
+            liveCatalog(query)
         }
+
+    internal suspend fun liveCatalog(query: CatalogQuery): List<Anime> =
+        api.animes(query).map { it.toAnime() }.filter { it.id > 0 }
 
     suspend fun detail(id: Int, forceRefresh: Boolean = false): AnimeDetail =
         cache.get("anime:$id", ttl = 30.minutes, AnimeDetail.serializer(), forceRefresh) {

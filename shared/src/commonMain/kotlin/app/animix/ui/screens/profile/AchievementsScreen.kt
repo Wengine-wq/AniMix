@@ -129,7 +129,7 @@ fun AchievementsScreen(graph: AppGraph, navigator: Navigator, contentPadding: Pa
 private fun Summary(unlocked: Int, total: Int) {
     val colors = AniMixTheme.colors
     val fraction by animateFloatAsState(if (total == 0) 0f else unlocked.toFloat() / total, tween(700))
-    Panel {
+    Panel(outlined = false) {
         Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.Bottom) {
@@ -168,7 +168,7 @@ internal fun AchievementRow(progress: AchievementProgress) {
     val colors = AniMixTheme.colors
     val a = progress.achievement
     val hidden = a.secret && !progress.unlocked
-    Panel {
+    Panel(outlined = false) {
         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
             if (hidden) SecretIcon(64.dp) else AchievementIcon(a, progress.unlocked, 64.dp)
             Spacer(Modifier.width(14.dp))

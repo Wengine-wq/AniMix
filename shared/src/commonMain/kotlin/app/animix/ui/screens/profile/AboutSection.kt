@@ -40,7 +40,7 @@ internal fun AboutSection(graph: app.animix.AppGraph) {
     val uri = LocalUriHandler.current
     val settings by graph.settings.state.collectAsState()
     val level by graph.level.collectAsState()
-    // The app's own mark, as on the home screen of the device (the chosen icon); the mascot stays with empty states.
+    // The app's mark matches the indicator chosen for the launcher.
     Row(verticalAlignment = Alignment.CenterVertically) {
         val icon = settings.appIcon.at(level.level)
         Image(if (icon == app.animix.core.AppIcon.Classic) painterResource(Res.drawable.animix_logo) else appIconPainter(icon), "Логотип AniMix",

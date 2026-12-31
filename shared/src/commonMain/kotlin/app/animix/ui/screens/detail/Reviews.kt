@@ -111,12 +111,13 @@ fun ReviewCard(review: Review, modifier: Modifier = Modifier, collapsedLines: In
 @Composable
 fun ReviewsPreview(graph: AppGraph, anime: Anime, detail: AnimeDetail?, onOpenAll: () -> Unit) {
     // Wait for the titles: a deep link starts with only an id, and YummyAnime is searched by title.
+    val shikimori = graph.settings.state.value.catalogSource == app.animix.core.CatalogSource.Shikimori && anime.malId != null
     val reviews = rememberLoad(anime.key to anime.title.isNotEmpty()) {
-        if (anime.title.isBlank()) emptyList() else graph.anime.yummyReviews(anime)
+        if (anime.title.isBlank()) emptyList() else if (shikimori) graph.anime.shikimoriDiscussion(anime) else graph.anime.yummyReviews(anime)
     }
     val type = AniMixTheme.type
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Txt("Отзывы", type.heading, modifier = Modifier.weight(1f))
+        Txt(if (shikimori) "Обсуждение" else "Отзывы", type.heading, modifier = Modifier.weight(1f))
         Txt(
             "Все",
             type.label,
@@ -132,10 +133,8 @@ fun ReviewsPreview(graph: AppGraph, anime: Anime, detail: AnimeDetail?, onOpenAl
         is Load.Ready -> {
             val list = state.value
             if (list.isEmpty()) {
-                val comments = detail?.commentsCount ?: 0
                 Txt(
-                    if (comments > 0) "На YummyAnime отзывов пока нет. На Shikimori $comments комментариев: откройте «Все»."
-                    else "Отзывов пока нет",
+                    if (shikimori) "Комментариев пока нет" else if (anime.malId != null) "Отзывы MyAnimeList доступны в разделе «Все»." else "Отзывов пока нет",
                     type.caption,
                 )
             } else {
@@ -147,26 +146,27 @@ fun ReviewsPreview(graph: AppGraph, anime: Anime, detail: AnimeDetail?, onOpenAl
     }
 }
 
-/** All reviews: YummyAnime reviews, and the anime's discussion on Shikimori. */
+/** All reviews: YummyAnime reviews, and reviews from MyAnimeList. */
 @Composable
 fun ReviewsScreen(graph: AppGraph, navigator: Navigator, anime: Anime, contentPadding: PaddingValues) {
-    var source by rememberSaveable { mutableStateOf(ReviewSource.Yummy) }
+    val shikimori = graph.settings.state.value.catalogSource == app.animix.core.CatalogSource.Shikimori && anime.malId != null
+    var source by rememberSaveable { mutableStateOf(if (shikimori) ReviewSource.Shikimori else ReviewSource.Yummy) }
     val detail = rememberLoad(anime.key) { graph.anime.detail(anime) }
     val ready = (detail.value as? Load.Ready)?.value
     // A link may only carry the id; YummyAnime lookup needs the titles, so use the loaded entry.
     val full = ready?.anime ?: anime.takeIf { it.title.isNotEmpty() }
     val yummy = rememberLoad(full?.key) {
-        if (full == null) emptyList() else graph.anime.yummyReviews(full)
+        if (full == null || shikimori) emptyList() else graph.anime.yummyReviews(full)
     }
-    val discussion = remember(anime.key) { DiscussionPaging(graph) }
+    val discussion = remember(anime.key, shikimori) { DiscussionPaging(graph, shikimori) }
     val list = rememberLazyListState()
     val scope = rememberCoroutineScope()
 
-    LaunchedEffect(ready, source) {
-        if (source == ReviewSource.Shikimori && ready != null) discussion.start(ready)
+    LaunchedEffect(anime.key, source) {
+        if (source != ReviewSource.Yummy) discussion.start(anime)
     }
     LaunchedEffect(list, source) {
-        if (source != ReviewSource.Shikimori) return@LaunchedEffect
+        if (source == ReviewSource.Yummy) return@LaunchedEffect
         snapshotFlow { list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
             .distinctUntilChanged()
             .collect { last -> if (last >= list.layoutInfo.totalItemsCount - 4) scope.launch { discussion.loadNext() } }
@@ -189,10 +189,11 @@ fun ReviewsScreen(graph: AppGraph, navigator: Navigator, anime: Anime, contentPa
                         IconCircle(AniMixIcons.Back, onClick = { navigator.back() })
                         Spacer(Modifier.width(12.dp))
                         Column {
-                            Txt("Отзывы", AniMixTheme.type.title)
+                            Txt(if (shikimori) "Обсуждение" else "Отзывы", AniMixTheme.type.title)
                             Txt(ready?.anime?.title ?: anime.title, AniMixTheme.type.caption, maxLines = 1)
                         }
                     }
+                    if (!shikimori) {
                     Spacer(Modifier.height(16.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         val yummyCount = (yummy.value as? Load.Ready)?.value?.size
@@ -201,13 +202,14 @@ fun ReviewsScreen(graph: AppGraph, navigator: Navigator, anime: Anime, contentPa
                             selected = source == ReviewSource.Yummy,
                             onClick = { source = ReviewSource.Yummy },
                         )
-                        if (anime.source == app.animix.model.AnimeSource.Shikimori) {
+                        if (anime.source == app.animix.model.AnimeSource.MyAnimeList) {
                             Chip(
-                                "Обсуждение Shikimori" + (ready?.commentsCount?.takeIf { it > 0 }?.let { " · $it" } ?: ""),
-                                selected = source == ReviewSource.Shikimori,
-                                onClick = { source = ReviewSource.Shikimori },
+                                "MyAnimeList",
+                                selected = source == ReviewSource.MyAnimeList,
+                                onClick = { source = ReviewSource.MyAnimeList },
                             )
                         }
+                    }
                     }
                 }
             }
@@ -227,14 +229,16 @@ fun ReviewsScreen(graph: AppGraph, navigator: Navigator, anime: Anime, contentPa
                         items(state.value, key = { it.id }) { ReviewCard(it) }
                     }
                 }
-                ReviewSource.Shikimori -> {
+                ReviewSource.MyAnimeList, ReviewSource.Shikimori -> {
                     items(discussion.items, key = { it.id }) { ReviewCard(it) }
                     when {
                         discussion.error != null && discussion.items.isEmpty() -> item {
                             MessageState("Не удалось загрузить", message = discussion.error?.userMessage(), icon = AniMixIcons.Refresh, actionLabel = "Повторить", onAction = { scope.launch { discussion.loadNext() } })
                         }
                         discussion.loading -> items(2) { ReviewPlaceholder() }
-                        discussion.endReached && discussion.items.isEmpty() -> item { MessageState("Комментариев пока нет", icon = AniMixIcons.Help) }
+                        discussion.endReached && discussion.items.isEmpty() -> item {
+                            MessageState(if (shikimori) "Комментариев на Shikimori пока нет" else "Отзывов на MyAnimeList пока нет", icon = AniMixIcons.Help)
+                        }
                     }
                 }
             }
@@ -242,7 +246,7 @@ fun ReviewsScreen(graph: AppGraph, navigator: Navigator, anime: Anime, contentPa
     }
 }
 
-private class DiscussionPaging(private val graph: AppGraph) {
+private class DiscussionPaging(private val graph: AppGraph, private val shikimori: Boolean) {
     val items = mutableStateListOf<Review>()
     var loading by mutableStateOf(false)
         private set
@@ -250,22 +254,22 @@ private class DiscussionPaging(private val graph: AppGraph) {
         private set
     var error by mutableStateOf<Throwable?>(null)
         private set
-    private var detail: AnimeDetail? = null
+    private var anime: Anime? = null
     private var page by mutableIntStateOf(1)
 
-    suspend fun start(detail: AnimeDetail) {
-        if (this.detail != null) return
-        this.detail = detail
-        if (detail.topicId == null) endReached = true else loadNext()
+    suspend fun start(anime: Anime) {
+        if (this.anime != null) return
+        this.anime = anime
+        if (anime.malId == null) endReached = true else loadNext()
     }
 
     suspend fun loadNext() {
-        val current = detail ?: return
+        val current = anime ?: return
         if (loading || endReached) return
         loading = true
         error = null
         try {
-            val result = graph.anime.shikimoriDiscussion(current, page)
+            val result = if (shikimori) graph.anime.shikimoriDiscussion(current, page) else graph.anime.malReviews(current, page)
             val known = items.mapTo(HashSet()) { it.id }
             items += result.filter { it.id !in known }
             if (result.isEmpty()) endReached = true

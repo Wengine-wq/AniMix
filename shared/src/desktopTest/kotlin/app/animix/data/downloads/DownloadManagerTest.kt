@@ -26,6 +26,27 @@ class DownloadManagerTest {
     }
     private suspend fun awaitQueue(manager: DownloadManager, predicate: (List<DownloadItem>) -> Boolean) = withTimeout(10_000) { manager.state.first(predicate) }
 
+    @Test fun changingSlotsStartsWaitingEpisodesWithoutCancellingExistingJobs() = runBlocking<Unit> {
+        val folder = Files.createTempDirectory("animix-queue-").toFile()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val http = HttpClient(MockEngine { error("Fixture holds jobs before network requests") })
+        val slots = MutableStateFlow(1)
+        try {
+            val resolver = KodikResolver(http, capture { awaitCancellation() })
+            val manager = DownloadManager(scope, resolver, http, OfflineFiles(folder.absolutePath), assembler,
+                concurrentDownloads = slots)
+            manager.load()
+            manager.enqueueSeason(anime, dub)
+            awaitQueue(manager) { items -> items.count { it.active } == 1 }
+            slots.value = 3
+            awaitQueue(manager) { items -> items.count { it.active } == 3 }
+            slots.value = 1
+            manager.enqueueEpisode(anime, dub, episodes.last().copy(number = "4"), "720p")
+            assertEquals(3, manager.state.value.count { it.active })
+            assertEquals(DownloadStatus.Queued, manager.state.value.last().status)
+        } finally { scope.coroutineContext[Job]!!.cancelAndJoin(); http.close(); folder.deleteRecursively() }
+    }
+
     @Test fun selectedDubbingAndQueueSurviveRestartWithoutPersistingSignedUrls() = runBlocking<Unit> {
         val folder = Files.createTempDirectory("animix-queue-").toFile()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)

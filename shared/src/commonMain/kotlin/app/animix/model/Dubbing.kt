@@ -2,10 +2,12 @@ package app.animix.model
 
 import kotlinx.serialization.Serializable
 
-/** A time range to skip, in seconds from the start of the episode. */
+/** A time range to skip, with optional sub-second timings from the episode's provider. */
 @Serializable
-data class SkipRange(val start: Int, val length: Int) {
+data class SkipRange(val start: Int, val length: Int, val preciseStartMs: Long? = null, val preciseEndMs: Long? = null) {
     val end: Int get() = start + length
+    val startMs: Long get() = preciseStartMs ?: start * 1000L
+    val endMs: Long get() = preciseEndMs ?: (start.toLong() + length) * 1000L
 }
 
 @Serializable

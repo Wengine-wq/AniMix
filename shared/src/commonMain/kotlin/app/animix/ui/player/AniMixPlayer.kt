@@ -1,7 +1,9 @@
 package app.animix.ui.player
 
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.drawWithCache
 import app.animix.ui.theme.MotionVisibility as AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -10,9 +12,12 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -26,7 +31,6 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
@@ -51,11 +55,17 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.foundation.border
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.semantics.stateDescription
 import app.animix.ui.theme.AniMixMotion
 import kotlin.math.roundToInt
 import androidx.compose.ui.unit.dp
@@ -67,27 +77,46 @@ import app.animix.model.Episode
 import app.animix.model.SkipRange
 import app.animix.ui.components.Txt
 import app.animix.ui.components.pressScale
+import app.animix.ui.components.rememberHaptics
 import app.animix.ui.icons.AniMixIcons
 import app.animix.ui.theme.AniMixTheme
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
 import kotlin.time.TimeSource
 import kotlin.math.abs
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import app.animix.ui.theme.LocalUiPerformance
 
 internal fun skipTarget(positionMs: Long, range: SkipRange?): Long? = range?.takeIf {
-    it.start >= 0 && it.length > 0 && positionMs >= it.start * 1000L && positionMs < it.end * 1000L
-}?.let { it.end * 1000L }
+    it.startMs >= 0 && it.endMs > it.startMs && positionMs >= it.startMs && positionMs < it.endMs
+}?.endMs
 
-private enum class SkipKind { Opening, Ending, Usual }
+private const val SeekStepSeconds = 10
+private const val SeekFeedbackMs = 1000L
 
-/** How long one skip offer stays on screen while the picture plays. */
-internal const val SkipOfferMs = 10_000
+internal data class SeekStep(val targetMs: Long, val deltaMs: Long, val direction: Int)
+
+internal fun playerSeekStep(positionMs: Long, durationMs: Long, stepSeconds: Int, previous: SeekStep?): SeekStep {
+    val target = (positionMs + stepSeconds * 1000L).coerceIn(0, durationMs.coerceAtLeast(0))
+    val direction = if (stepSeconds >= 0) 1 else -1
+    val previousDelta = previous?.takeIf { it.direction == direction }?.deltaMs ?: 0L
+    return SeekStep(target, previousDelta + target - positionMs, direction)
+}
+
+private fun seekStepLabel(deltaMs: Long): String {
+    if (deltaMs == 0L) return "0"
+    val magnitude = abs(deltaMs)
+    val whole = magnitude / 1000
+    val fraction = (magnitude % 1000).toString().padStart(3, '0').trimEnd('0')
+    return (if (deltaMs < 0) "−" else "+") + whole + if (fraction.isEmpty()) "" else ",$fraction"
+}
 
 /** Story-end boundary for resume/next-episode UI. Rewards additionally require actual coverage. */
 internal fun watchedFromMs(durationMs: Long, ending: SkipRange?): Long? {
     if (durationMs <= 0) return null
-    val endingStart = ending?.start?.times(1000L)?.takeIf { it > durationMs / 2 && it < durationMs }
+    val endingStart = ending?.startMs?.takeIf { it > durationMs / 2 && it < durationMs }
     return endingStart ?: (durationMs * 0.92).toLong()
 }
 
@@ -186,16 +215,24 @@ fun AniMixPlayer(
     var quality by remember { mutableStateOf(startQuality(qualities, settings.preferredQuality, maxStartQuality)) }
     val available = quality.takeIf { it in stream.qualities } ?: qualities.first()
     var reload by remember { mutableIntStateOf(0) }
-    var plan by remember { mutableStateOf(SkipPlan(episode.opening, episode.ending)) }
+    var fetchedPlan by remember { mutableStateOf(SkipPlan(episode.opening, episode.ending)) }
+    val plan = remember(fetchedPlan, state.durationMs) {
+        fun valid(range: SkipRange?): SkipRange? = range?.takeIf {
+            it.startMs >= 0 && it.startMs < it.endMs && it.endMs <= state.durationMs
+        } ?: range?.takeIf {
+            // Providers with integer seconds can round the last boundary up by less than a second.
+            it.preciseEndMs == null && it.startMs in 0 until state.durationMs &&
+                it.endMs > state.durationMs && it.endMs - state.durationMs < 1_000
+        }?.copy(preciseEndMs = state.durationMs)
+        SkipPlan(valid(fetchedPlan.opening), valid(fetchedPlan.ending))
+    }
     var openingSkipped by remember { mutableStateOf(false) }
     var endingSkipped by remember { mutableStateOf(false) }
     var completed by remember { mutableStateOf(false) }
-    var finishedEarly by remember { mutableStateOf(false) }
     var controlsVisible by remember { mutableStateOf(true) }
     var activity by remember { mutableIntStateOf(0) }
-    var seekFeedback by remember { mutableStateOf<Int?>(null) }
-    // Counts seeks, so each tap of a run starts the wave on its side again.
-    var seekPulse by remember { mutableIntStateOf(0) }
+    var seekFeedback by remember { mutableStateOf<SeekStep?>(null) }
+    var seekFeedbackGeneration by remember { mutableIntStateOf(0) }
     var lastVolume by remember { mutableFloatStateOf(1f) }
     var fill by remember { mutableStateOf(settings.fillScreen) }
     // «Плеер+» adds glass, glow and the small window; the simplified player is plain and light. Speed,
@@ -223,7 +260,7 @@ fun AniMixPlayer(
     val completedCallback by rememberUpdatedState(onCompleted)
     val nextCallback by rememberUpdatedState(onNext)
     val savedPositionNow by rememberUpdatedState(savedPosition)
-    val atEnd = state.ended || finishedEarly
+    val atEnd = state.ended
     val tracker = remember(player) { PlaybackTracker() }
     val playbackClock = remember(player) { TimeSource.Monotonic.markNow() }
     val playbackCallback by rememberUpdatedState(onPlayback)
@@ -282,7 +319,7 @@ fun AniMixPlayer(
     }
     // Skip times arrive once the length is known: AniSkip matches them to the release by length.
     LaunchedEffect(state.durationMs > 0) {
-        if (state.durationMs > 0) plan = skips(state.durationMs / 1000.0)
+        if (state.durationMs > 0) fetchedPlan = skips(state.durationMs / 1000.0)
     }
     // A finished episode saved near its end starts over once its real length is known.
     var resumeChecked by remember { mutableStateOf(false) }
@@ -299,7 +336,7 @@ fun AniMixPlayer(
     // The last frame: taken on every pause and every half a minute of playback, so leaving the player at
     // any moment leaves a recent picture behind. The first seconds are skipped (logos, black).
     val frameCallback by rememberUpdatedState(onFrame)
-    LaunchedEffect(player, state.playing, state.ready) {
+    LaunchedEffect(player, state.playing, state.ready, plus, settings.batterySaver) {
         if (!state.ready || frameCallback == null) return@LaunchedEffect
         suspend fun take() {
             val now = player.state.value
@@ -307,7 +344,10 @@ fun AniMixPlayer(
             runCatching { player.captureFrame() }.getOrNull()?.let { frameCallback?.invoke(it) }
         }
         if (!state.playing) { delay(350); take() }
-        else while (true) { delay(if (player.state.value.positionMs < 30_000) 8_000 else 30_000); take() }
+        else if (plus && !settings.batterySaver) while (true) {
+            delay(if (player.state.value.positionMs < 30_000) 8_000 else 30_000)
+            take()
+        }
     }
     LaunchedEffect(state.ended, state.ready && watchedFrom != null && state.positionMs >= watchedFrom) {
         val reached = state.ended || (state.ready && watchedFrom != null && state.positionMs >= watchedFrom)
@@ -318,32 +358,24 @@ fun AniMixPlayer(
     fun seekTo(target: Long) {
         flushViewing(false)
         tracker.discontinuity()
-        finishedEarly = false
         player.seekTo(target.coerceIn(0, state.durationMs.takeIf { it > 0 } ?: Long.MAX_VALUE))
     }
     fun jump(target: Long) {
-        // jump() serves only opening and ending skips: report the time it saves.
-        skipCallback(((target - state.positionMs) / 1000).toInt().coerceAtLeast(0))
-        flushViewing(false)
-        tracker.discontinuity()
-        // An ending that runs to the last seconds finishes the episode instead of seeking into nothing.
-        if (state.durationMs > 0 && target >= state.durationMs - 3_000) {
-            player.pause()
-            finishedEarly = true
-            flushViewing(true)
-            if (!completed) { completed = true; completedCallback() }
-        } else seekTo(target)
+        skipCallback(((target - player.state.value.positionMs) / 1000).toInt().coerceAtLeast(0))
+        seekTo(target)
     }
     fun seekBy(seconds: Int) {
-        finishedEarly = false
-        val max = state.durationMs.takeIf { it > 0 } ?: Long.MAX_VALUE
-        seekTo((player.state.value.positionMs + seconds * 1000L).coerceIn(0, max))
-        seekFeedback = (seekFeedback?.takeIf { (it > 0) == (seconds > 0) } ?: 0) + seconds
-        seekPulse++
+        val snapshot = player.state.value
+        if (snapshot.durationMs <= 0) return
+        val step = playerSeekStep(snapshot.positionMs, snapshot.durationMs, seconds, seekFeedback)
+        if (step.targetMs != snapshot.positionMs) seekTo(step.targetMs)
+        seekFeedback = step
+        seekFeedbackGeneration++
+        show()
     }
     fun togglePlay() {
         if (!allowedNow) { playbackRequest(); show(); return }
-        if (state.playRequested || state.playing) player.pause() else { finishedEarly = false; player.play() }
+        if (state.playRequested || state.playing) player.pause() else player.play()
         show()
     }
     fun toggleMute() {
@@ -371,7 +403,9 @@ fun AniMixPlayer(
     LaunchedEffect(controlsVisible, state.playing, activity) {
         if (controlsVisible && state.playing) { delay(3_000); controlsVisible = false }
     }
-    LaunchedEffect(seekFeedback) { if (seekFeedback != null) { delay(700); seekFeedback = null } }
+    LaunchedEffect(seekFeedbackGeneration) {
+        if (seekFeedback != null) { delay(SeekFeedbackMs); seekFeedback = null }
+    }
     val approachingEndCallback by rememberUpdatedState(onApproachingEnd)
     LaunchedEffect(state.durationMs > 0 && state.durationMs - state.positionMs < 300_000) {
         if (state.durationMs > 0 && state.ready && state.durationMs - state.positionMs < 300_000) approachingEndCallback()
@@ -379,41 +413,31 @@ fun AniMixPlayer(
     val tapAction by rememberUpdatedState<() -> Unit> {
         if (isDesktop) togglePlay() else if (controlsVisible) controlsVisible = false else show()
     }
-    val doubleTapAction by rememberUpdatedState<(Int) -> Unit> { direction ->
-        when { direction < 0 -> seekBy(-10); direction > 0 -> seekBy(10); else -> onFullscreenChange(!fullscreen) }
-    }
+    val tapSeek by rememberUpdatedState<(Int) -> Unit> { direction -> seekBy(direction * SeekStepSeconds) }
     val showAction by rememberUpdatedState<() -> Unit>(::show)
 
-    // The skip offered right now: the opening or ending the position is in, or, for a release without
-    // timings, the usual length of an opening once at the start of a long episode. Each offer lasts
-    // SkipOfferMs of playback, drained as a fill on the button, then the button goes away.
-    var fallbackOffered by remember { mutableStateOf(false) }
-    val skipKind = when {
-        skipTarget(state.positionMs, plan.opening) != null -> SkipKind.Opening
-        skipTarget(state.positionMs, plan.ending) != null -> SkipKind.Ending
-        plan.opening == null && !fallbackOffered && state.ready && state.durationMs >= 600_000 && state.positionMs in 3_000 until 240_000 -> SkipKind.Usual
+    val skipPending = remember { mutableStateOf<Long?>(null) }
+    val activeRange = if (state.seeking || skipPending.value != null) null else when {
+        skipTarget(state.positionMs, plan.opening) != null -> "Пропустить опенинг" to plan.opening
+        skipTarget(state.positionMs, plan.ending) != null -> "Пропустить эндинг" to plan.ending
         else -> null
     }
-    var activeSkip by remember { mutableStateOf<Pair<String, Long>?>(null) }
-    var skipLeft by remember { mutableFloatStateOf(1f) }
-    val playingForSkip by rememberUpdatedState(state.playing)
-    LaunchedEffect(skipKind) {
-        val kind = skipKind ?: run { activeSkip = null; return@LaunchedEffect }
-        // A fixed target: the old «+1:30 from here» moved with the picture and never ended.
-        activeSkip = when (kind) {
-            SkipKind.Opening -> "Пропустить опенинг" to (skipTarget(player.state.value.positionMs, currentPlan.opening) ?: return@LaunchedEffect)
-            SkipKind.Ending -> "Пропустить эндинг" to (skipTarget(player.state.value.positionMs, currentPlan.ending) ?: return@LaunchedEffect)
-            SkipKind.Usual -> { fallbackOffered = true; "Пропустить 1:30" to (player.state.value.positionMs + 90_000) }
-        }
-        var left = SkipOfferMs
-        skipLeft = 1f
-        // The time runs with the picture: on pause the offer waits.
-        while (left > 0) {
-            delay(50)
-            if (playingForSkip) left -= 50
-            skipLeft = left / SkipOfferMs.toFloat()
-        }
-        activeSkip = null
+    LaunchedEffect(skipPending.value, state.positionMs, state.seeking) {
+        val target = skipPending.value ?: return@LaunchedEffect
+        if (!state.seeking && state.positionMs >= target) skipPending.value = null
+    }
+    LaunchedEffect(skipPending.value) {
+        if (skipPending.value != null) { delay(1200); skipPending.value = null }
+    }
+    fun skipCurrent(range: SkipRange? = null): Boolean {
+        val live = player.state.value
+        if (live.seeking || skipPending.value != null) return false
+        val target = if (range == null) skipTarget(live.positionMs, currentPlan.opening) ?: skipTarget(live.positionMs, currentPlan.ending)
+            else skipTarget(live.positionMs, range)
+        if (target == null) return false
+        skipPending.value = target
+        jump(target)
+        return true
     }
 
     val frame: @Composable (Modifier) -> Unit = { frameModifier ->
@@ -428,8 +452,8 @@ fun AniMixPlayer(
                     if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                     when (event.key) {
                         Key.Spacebar, Key.K -> togglePlay()
-                        Key.DirectionLeft, Key.J -> { seekBy(-10); show() }
-                        Key.DirectionRight, Key.L -> { seekBy(10); show() }
+                        Key.DirectionLeft, Key.J -> seekBy(-SeekStepSeconds)
+                        Key.DirectionRight, Key.L -> seekBy(SeekStepSeconds)
                         Key.DirectionUp -> { player.setVolume(state.volume + 0.1f); show() }
                         Key.DirectionDown -> { player.setVolume(state.volume - 0.1f); show() }
                         Key.M -> toggleMute()
@@ -437,7 +461,7 @@ fun AniMixPlayer(
                         Key.Z -> toggleFill()
                         Key.Escape -> if (fullscreen) onFullscreenChange(false) else return@onPreviewKeyEvent false
                         Key.N -> nextCallback?.invoke() ?: return@onPreviewKeyEvent false
-                        Key.S -> activeSkip?.let { (_, target) -> jump(target) } ?: return@onPreviewKeyEvent false
+                        Key.S -> if (!skipCurrent()) return@onPreviewKeyEvent false
                         else -> return@onPreviewKeyEvent false
                     }
                     true
@@ -458,24 +482,51 @@ fun AniMixPlayer(
                     }
                 }
                 .pointerInput(Unit) {
-                    detectTapGestures(
-                        onTap = {
+                    coroutineScope {
+                        var singleTap: Job? = null
+                        var firstUpAt = 0L
+                        var firstSide = 0
+                        var seekUntil = 0L
+                        fun tap() {
                             runCatching { focus.requestFocus() }
                             tapAction()
-                        },
-                        onDoubleTap = { offset ->
-                            doubleTapAction(when { offset.x < size.width / 3f -> -1; offset.x > size.width * 2f / 3f -> 1; else -> 0 })
-                        },
-                    )
+                        }
+                        awaitEachGesture {
+                            val down = awaitFirstDown()
+                            down.consume()
+                            val up = waitForUpOrCancellation() ?: return@awaitEachGesture
+                            up.consume()
+                            val side = if (up.position.x < size.width / 2f) -1 else 1
+                            val interval = down.uptimeMillis - firstUpAt
+                            val doubleTap = singleTap?.isActive == true && firstSide == side &&
+                                interval in viewConfiguration.doubleTapMinTimeMillis..viewConfiguration.doubleTapTimeoutMillis
+                            if (doubleTap || up.uptimeMillis < seekUntil) {
+                                singleTap?.cancel()
+                                tapSeek(side)
+                                seekUntil = up.uptimeMillis + SeekFeedbackMs
+                            } else {
+                                if (singleTap?.isActive == true) { singleTap?.cancel(); tap() }
+                                firstUpAt = up.uptimeMillis
+                                firstSide = side
+                                singleTap = launch {
+                                    delay(viewConfiguration.doubleTapTimeoutMillis)
+                                    tap()
+                                }
+                            }
+                        }
+                    }
                 },
         ) {
             val overlayVisible = (controlsVisible || !state.playing || state.error != null) && !pip
             // The skip pill sits above the time pill, and above the bottom row when it is shown.
             val skipLift = when { !overlayVisible -> 20.dp; playerHasBottomRow(fullscreen, maxHeight.value) -> 132.dp; else -> 84.dp }
             // Glass needs the frame only while the controls are on screen.
-            val backdrop = rememberUpdatedState(rememberFrameBackdrop(player, enabled = plus && overlayVisible && !LocalUiPerformance.current.batterySaver))
+            val performance = LocalUiPerformance.current
+            val glassEnabled = plus && performance.liquid
+            val backdrop = rememberUpdatedState(rememberFrameBackdrop(player, enabled = glassEnabled && overlayVisible, optical = true))
             val picture = remember { mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }
-            VideoArea(player, state, zoomed = fill, glow = plus && settings.ambientGlow, onPicture = { picture.value = it })
+            VideoArea(player, state, zoomed = fill, glow = plus && settings.ambientGlow,
+                onPicture = if (glassEnabled) { rect -> picture.value = rect } else null)
             // Fullscreen on a phone, in both players: swipe up or down on the left for brightness, on the right for volume.
             if (fullscreen && hardware != null && !pip) Box(Modifier.fillMaxSize().pointerInput(hardware) {
                 var left = true
@@ -489,7 +540,7 @@ fun AniMixPlayer(
                     },
                 )
             })
-            CompositionLocalProvider(LocalPlayerGlass provides remember(backdrop, picture) { PlayerGlass(backdrop, picture) }) {
+            CompositionLocalProvider(LocalPlayerGlass provides if (glassEnabled) remember(backdrop, picture) { PlayerGlass(backdrop, picture) } else null) {
             PlayerOverlay(
                 horizon = horizon,
                 visible = overlayVisible,
@@ -507,9 +558,10 @@ fun AniMixPlayer(
                 ambientGlow = settings.ambientGlow,
                 onAmbientGlow = { onAmbientGlowChange(it); show() },
                 onTogglePlay = ::togglePlay,
-                onSeekBy = { seekBy(it); show() },
-                onSeekTo = { seekTo(it); show() },
-                onScrub = { show() },
+                onSeekBy = ::seekBy,
+                seekFeedback = seekFeedback,
+                onSeekTo = { seekFeedback = null; seekTo(it); show() },
+                onScrub = { seekFeedback = null; show() },
                 onQuality = { pickQuality(it); show() },
                 onDownload = onDownload?.let { download -> { download(available) } },
                 onFullscreen = { onFullscreenChange(!fullscreen) },
@@ -525,33 +577,12 @@ fun AniMixPlayer(
             )
             }
             gesture?.let { (brightness, value) -> GestureLevel(brightness, value, Modifier.align(Alignment.TopCenter).padding(top = 24.dp)) }
-            // What a seek added up to. It fades away instead of vanishing, and keeps its number while it does.
-            // With the controls on screen the ±10 buttons already are the arrows: only the sum shows, under
-            // the pressed button, never a second arrow over it.
-            var shownSeek by remember { mutableIntStateOf(0) }
-            var seekUnderButton by remember { mutableStateOf(false) }
-            seekFeedback?.let { shownSeek = it; seekUnderButton = overlayVisible }
-            val compactPlayer = maxWidth < 480.dp
-            val seekSide = if (shownSeek < 0) -1 else 1
-            // Without controls on screen, a double tap answers where it landed: a soft wave from that edge.
-            if (!pip && !seekUnderButton) SeekWave(seekPulse, seekSide, visible = seekFeedback != null, Modifier.fillMaxSize())
-            AnimatedVisibility(
-                visible = seekFeedback != null && !pip,
-                enter = fadeIn(tween(120)),
-                exit = fadeOut(tween(260)),
-                modifier = if (seekUnderButton) Modifier.align(Alignment.Center)
-                    .offset(x = (if (compactPlayer) 76.dp else 102.dp) * seekSide, y = if (compactPlayer) 44.dp else 50.dp)
-                else Modifier.align(BiasAlignment(0.6f * seekSide, 0f)),
-            ) { SeekBubble(shownSeek, arrow = !seekUnderButton) }
-            AnimatedVisibility(
-                visible = activeSkip != null && !atEnd && state.error == null && !pip,
-                enter = fadeIn(tween(160)),
-                exit = fadeOut(tween(160)),
+            activeRange?.takeIf { !atEnd && state.error == null && !pip }?.let { (label, range) ->
+            Box(
                 modifier = Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = skipLift),
             ) {
-                var label by remember { mutableStateOf("") }
-                activeSkip?.first?.let { label = it }
-                AccentPill(label, AniMixIcons.SkipAhead, remaining = { skipLeft }) { activeSkip?.let { (_, target) -> activeSkip = null; jump(target) }; show() }
+                AccentPill(label, AniMixIcons.SkipAhead) { if (skipCurrent(range)) show() }
+            }
             }
             if (atEnd && state.error == null && !pip) {
                 EndCard(
@@ -561,7 +592,7 @@ fun AniMixPlayer(
                     auto = settings.autoNextAsked && settings.autoNextEpisode,
                     onNext = { nextCallback?.invoke() },
                     onChoice = { yes -> onAutoNextChoice(yes); if (yes) nextCallback?.invoke() },
-                    onReplay = { if (allowedNow) { finishedEarly = false; openingSkipped = false; endingSkipped = false; seekTo(0); player.play() } },
+                    onReplay = { if (allowedNow) { openingSkipped = false; endingSkipped = false; seekTo(0); player.play() } },
                     modifier = Modifier.align(Alignment.Center),
                 )
             }
@@ -611,10 +642,10 @@ private fun InlinePlayerFrame(modifier: Modifier, content: @Composable (Modifier
     }
 }
 
-/** The part of the episode the position is in, as YouTube names chapters. */
+/** The timed part of the episode at the current position. */
 internal fun chapterAt(positionMs: Long, plan: SkipPlan): String? = when {
-    plan.opening?.let { positionMs >= it.start * 1000L && positionMs < it.end * 1000L } == true -> "Опенинг"
-    plan.ending?.let { positionMs >= it.start * 1000L && positionMs < it.end * 1000L } == true -> "Эндинг"
+    skipTarget(positionMs, plan.opening) != null -> "Опенинг"
+    skipTarget(positionMs, plan.ending) != null -> "Эндинг"
     else -> null
 }
 
@@ -622,42 +653,39 @@ internal fun chapterAt(positionMs: Long, plan: SkipPlan): String? = when {
 private class PlayerGlass(val backdrop: State<ImageBitmap?>, val picture: MutableState<androidx.compose.ui.geometry.Rect>)
 private val LocalPlayerGlass = androidx.compose.runtime.staticCompositionLocalOf<PlayerGlass?> { null }
 
-/**
- * Frosted glass over the video, as YouTube's capsules: the part of the frame behind the capsule,
- * from a small blurred frame copy stretched over the picture, dimmed so the glass reads as dark and
- * white icons stay crisp. Without a frame copy (battery saving, before the first frame) it is a translucent dark fill.
- */
+/** Samples the frame behind a Player+ control. The simple surface needs only a single fill. */
 @Composable
-private fun Modifier.frameGlass(shape: androidx.compose.ui.graphics.Shape): Modifier {
-    val glass = LocalPlayerGlass.current
+private fun Modifier.frameGlass(shape: androidx.compose.ui.graphics.Shape, outlined: Boolean = true): Modifier {
+    val glass = LocalPlayerGlass.current ?: return clip(shape).background(Color(0xBC101524))
+    val lens = rememberVideoLens() ?: return clip(shape).background(Color(0xBC101524))
+    val sampleLayer = rememberGraphicsLayer()
     var bounds by remember { mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }
     return this
         .onGloballyPositioned { bounds = it.boundsInRoot() }
         .clip(shape)
-        .drawBehind {
-            val image = glass?.backdrop?.value
-            val picture = glass?.picture?.value
-            if (image != null && picture != null && picture.width > 0f) {
-                drawImage(image, srcOffset = IntOffset.Zero, srcSize = IntSize(image.width, image.height),
-                    dstOffset = IntOffset((picture.left - bounds.left).roundToInt(), (picture.top - bounds.top).roundToInt()),
-                    dstSize = IntSize(picture.width.roundToInt(), picture.height.roundToInt()), filterQuality = FilterQuality.Low)
-                // Mostly dark: the scene only tints the glass, so icons stay crisp over any frame.
-                drawRect(Color.Black.copy(alpha = 0.58f))
-            } else drawRect(Color.Black.copy(alpha = 0.66f))
+        .drawWithCache {
+            if (size.width > 0f && size.height > 0f) sampleLayer.renderEffect = lens(size)
+            onDrawBehind {
+                val image = glass.backdrop.value
+                val picture = glass.picture.value
+                if (image != null && picture.width >= 1f && picture.height >= 1f) {
+                    sampleLayer.record {
+                        drawRect(Color(0xFF171D2C))
+                        drawImage(image, srcOffset = IntOffset.Zero, srcSize = IntSize(image.width, image.height),
+                            dstOffset = IntOffset((picture.left - bounds.left).roundToInt(), (picture.top - bounds.top).roundToInt()),
+                            dstSize = IntSize(picture.width.roundToInt(), picture.height.roundToInt()), filterQuality = FilterQuality.Low)
+                    }
+                    drawLayer(sampleLayer)
+                } else drawRect(Color(0xC313182B))
+            }
         }
-        .border(1.dp, Color.White.copy(alpha = 0.12f), shape)
+        .then(if (outlined) Modifier.border(0.5.dp, Color.White.copy(alpha = 0.16f), shape) else Modifier)
 }
 
-/** Room for the bottom row of the player (actions and the next episode), as in YouTube's large player. */
+/** Room for the bottom row of the player. */
 internal fun playerHasBottomRow(fullscreen: Boolean, heightDp: Float): Boolean = fullscreen || heightDp >= 300f
 
-/**
- * The layout of YouTube's current player. A light shade over the picture; the title large on the top
- * left; on the top right the autoplay switch and plain white actions; three glass buttons in the
- * middle; above a thin full-width progress line, the time in a glass capsule on the left and a plain
- * fullscreen icon on the right; below it, when there is room, a glass capsule of actions on the left
- * and the next episode on the right. Every control works; nothing is drawn for a missing feature.
- */
+/** Shared controls use the same positions and gestures in both player modes. */
 @Composable
 private fun PlayerOverlay(
     horizon: (@Composable () -> Unit)?,
@@ -677,6 +705,7 @@ private fun PlayerOverlay(
     onAmbientGlow: (Boolean) -> Unit,
     onTogglePlay: () -> Unit,
     onSeekBy: (Int) -> Unit,
+    seekFeedback: SeekStep?,
     onSeekTo: (Long) -> Unit,
     onScrub: () -> Unit,
     onQuality: (String) -> Unit,
@@ -727,12 +756,14 @@ private fun PlayerOverlay(
 
             // Middle: back 10 s, play or pause, forward 10 s — glass circles, the middle one larger.
             Row(Modifier.align(Alignment.Center), verticalAlignment = Alignment.CenterVertically) {
-                val gap = if (compact) 24.dp else 40.dp
-                RoundButton(AniMixIcons.SeekBack, { onSeekBy(-10) }, if (compact) 44 else 52, "Назад на 10 секунд", label = "10")
+                val gap = if (compact) 18.dp else 28.dp
+                RoundButton(AniMixIcons.SeekBack, { onSeekBy(-SeekStepSeconds) }, if (compact) 44 else 52,
+                    "Назад на $SeekStepSeconds секунд", label = SeekStepSeconds.toString())
                 Spacer(Modifier.width(gap))
                 val interaction = remember { MutableInteractionSource() }
                 Box(
-                    Modifier.size(if (compact) 60.dp else 72.dp).pressScale(interaction, pressed = 0.92f).frameGlass(CircleShape)
+                    Modifier.size(if (compact) 60.dp else 74.dp).pressScale(interaction, pressed = 0.92f)
+                        .frameGlass(AniMixTheme.shapes.extraLarge)
                         .clickable(interaction, indication = androidx.compose.foundation.LocalIndication.current, role = androidx.compose.ui.semantics.Role.Button, onClick = onTogglePlay),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -741,7 +772,8 @@ private fun PlayerOverlay(
                         if (playingNow) "Пауза" else "Смотреть", Modifier.size(if (compact) 26.dp else 32.dp), tint = Color.White)
                 }
                 Spacer(Modifier.width(gap))
-                RoundButton(AniMixIcons.SeekForward, { onSeekBy(10) }, if (compact) 44 else 52, "Вперёд на 10 секунд", label = "10")
+                RoundButton(AniMixIcons.SeekForward, { onSeekBy(SeekStepSeconds) }, if (compact) 44 else 52,
+                    "Вперёд на $SeekStepSeconds секунд", label = SeekStepSeconds.toString())
             }
 
             Column(Modifier.fillMaxWidth().align(Alignment.BottomStart).padding(horizontal = 12.dp).padding(bottom = if (bottomRow) 10.dp else 2.dp)) {
@@ -754,17 +786,17 @@ private fun PlayerOverlay(
                         Txt(timeLabel(position), AniMixTheme.type.label, color = Color.White, maxLines = 1)
                         Txt(" / ${timeLabel(state.durationMs)}", AniMixTheme.type.label, color = Color.White.copy(alpha = 0.7f), maxLines = 1)
                     }
-                    chapterAt(position, plan)?.let {
+                    if (!compact || bottomRow) chapterAt(position, plan)?.let {
                         Spacer(Modifier.width(6.dp))
                         Txt(it, AniMixTheme.type.label, color = Color.White, maxLines = 1,
-                            modifier = Modifier.frameGlass(AniMixTheme.shapes.pill).padding(horizontal = 12.dp, vertical = 6.dp))
+                            modifier = Modifier.frameGlass(AniMixTheme.shapes.pill, outlined = false).padding(horizontal = 10.dp, vertical = 6.dp))
                     }
                     Spacer(Modifier.weight(1f))
                     if (!bottomRow && hasNext) OverlayIcon(AniMixIcons.Next, onNext, description = "Следующая серия")
                     OverlayIcon(if (fullscreen) AniMixIcons.Collapse else AniMixIcons.Expand, onFullscreen,
                         description = if (fullscreen) "Выйти из полноэкранного режима" else "Во весь экран")
                 }
-                SeekBar(state.positionMs, state.durationMs, plan,
+                SeekBar(state.positionMs, state.durationMs, plan, seekFeedback, plus = glowAvailable, playbackSpeed = speed,
                     playing = state.playing && !state.buffering && !state.seeking,
                     onScrub = { scrub = it; onScrub() }, onSeek = { scrub = null; onSeekTo(it) }, onCancel = { scrub = null })
                 // Below the line, with room: a capsule of actions and the next episode, like YouTube's large player.
@@ -836,36 +868,60 @@ private fun RoundButton(icon: ImageVector, onClick: () -> Unit, size: Int, descr
  * happens. It thickens under the pointer or finger, and the time under it floats above the line.
  */
 @Composable
-private fun SeekBar(positionMs: Long, durationMs: Long, plan: SkipPlan, playing: Boolean, onScrub: (Long) -> Unit, onSeek: (Long) -> Unit, onCancel: () -> Unit) {
-    val accent = AniMixTheme.colors.accent
+private fun SeekBar(positionMs: Long, durationMs: Long, plan: SkipPlan, seekFeedback: SeekStep?, plus: Boolean, playbackSpeed: Float,
+    playing: Boolean, onScrub: (Long) -> Unit, onSeek: (Long) -> Unit, onCancel: () -> Unit) {
+    val accent = Color(0xFFE5DFFF)
+    val glass = LocalPlayerGlass.current != null
+    val haptics = rememberHaptics()
     var drag by remember { mutableStateOf<Float?>(null) }
     var hover by remember { mutableStateOf<Float?>(null) }
     val enabled = durationMs > 0
-    val smooth = LocalUiPerformance.current.animations
+    val smooth = plus && LocalUiPerformance.current.animations
     val displayed = remember { mutableLongStateOf(positionMs) }
-    LaunchedEffect(positionMs, playing, smooth) {
+    LaunchedEffect(positionMs, durationMs, playing, smooth, playbackSpeed) {
         displayed.longValue = positionMs
         if (playing && smooth) {
             val started = withFrameNanos { it }
             while (isActive) withFrameNanos { now ->
-                displayed.longValue = (positionMs + ((now - started) / 1_000_000).coerceAtMost(600)).coerceAtMost(durationMs)
+                val elapsed = ((now - started) / 1_000_000).coerceAtMost(500)
+                displayed.longValue = (positionMs + (elapsed * playbackSpeed).toLong()).coerceAtMost(durationMs)
             }
         }
     }
     val active = drag != null || hover != null
-    val thickness by app.animix.ui.theme.animateMotionFloatAsState(if (active) 5f else 3f, tween(120))
+    val thickness by app.animix.ui.theme.animateMotionFloatAsState(if (active) 4f else 2.5f, tween(120))
     val seekNow by rememberUpdatedState(onSeek)
     val scrubNow by rememberUpdatedState(onScrub)
     val cancelNow by rememberUpdatedState(onCancel)
-    // Chapter edges as fractions of the episode: the line gets a small gap at each.
-    val edges = if (enabled) listOfNotNull(plan.opening, plan.ending).flatMap { listOf(it.start, it.end) }
-        .map { (it * 1000f / durationMs).coerceIn(0f, 1f) }.filter { it > 0.002f && it < 0.998f }.sorted() else emptyList()
-    BoxWithConstraints(Modifier.fillMaxWidth().height(28.dp)) {
+    val bounds = remember(plan, durationMs) {
+        if (!enabled) listOf(0f, 1f) else buildList {
+            add(0f)
+            for (range in listOfNotNull(plan.opening, plan.ending)) {
+                add((range.startMs.toFloat() / durationMs).coerceIn(0f, 1f))
+                add((range.endMs.toFloat() / durationMs).coerceIn(0f, 1f))
+            }
+            add(1f)
+        }.distinct().sorted()
+    }
+    val inset = 9.dp
+    BoxWithConstraints(Modifier.fillMaxWidth().height(32.dp)) {
         val widthPx = constraints.maxWidth.toFloat()
         Canvas(
-            Modifier.fillMaxSize()
+            Modifier.fillMaxSize().semantics {
+                contentDescription = "Шкала воспроизведения"
+                if (enabled) {
+                    val target = (drag?.let { (it * durationMs).toLong() } ?: positionMs).coerceIn(0, durationMs)
+                    stateDescription = "${timeLabel(target)} из ${timeLabel(durationMs)}"
+                    progressBarRangeInfo = ProgressBarRangeInfo(target.toFloat(), 0f..durationMs.toFloat())
+                    setProgress { requested ->
+                        seekNow(requested.toLong().coerceIn(0, durationMs))
+                        true
+                    }
+                }
+            }
                 .pointerInput(enabled) {
                     if (!enabled) return@pointerInput
+                    val margin = inset.toPx()
                     awaitPointerEventScope {
                         while (true) {
                             val event = awaitPointerEvent()
@@ -873,7 +929,8 @@ private fun SeekBar(positionMs: Long, durationMs: Long, plan: SkipPlan, playing:
                             if (change.type != androidx.compose.ui.input.pointer.PointerType.Mouse) continue
                             hover = when (event.type) {
                                 PointerEventType.Exit -> null
-                                PointerEventType.Move, PointerEventType.Enter -> (change.position.x / size.width).coerceIn(0f, 1f)
+                                PointerEventType.Move, PointerEventType.Enter ->
+                                    ((change.position.x - margin) / (size.width - margin * 2).coerceAtLeast(1f)).coerceIn(0f, 1f)
                                 else -> hover
                             }
                         }
@@ -881,16 +938,28 @@ private fun SeekBar(positionMs: Long, durationMs: Long, plan: SkipPlan, playing:
                 }
                 .pointerInput(enabled, durationMs) {
                     if (!enabled) return@pointerInput
-                    detectTapGestures { offset -> seekNow(((offset.x / size.width).coerceIn(0f, 1f) * durationMs).toLong()) }
+                    val margin = inset.toPx()
+                    detectTapGestures { offset ->
+                        val target = ((offset.x - margin) / (size.width - margin * 2).coerceAtLeast(1f)).coerceIn(0f, 1f)
+                        seekNow((target * durationMs).toLong())
+                    }
                 }
                 .pointerInput(enabled, durationMs) {
                     if (!enabled) return@pointerInput
+                    val margin = inset.toPx()
+                    fun fraction(x: Float) = ((x - margin) / (size.width - margin * 2).coerceAtLeast(1f)).coerceIn(0f, 1f)
                     detectHorizontalDragGestures(
-                        onDragStart = { offset -> drag = (offset.x / size.width).coerceIn(0f, 1f); scrubNow((drag!! * durationMs).toLong()) },
+                        onDragStart = { offset ->
+                            val target = fraction(offset.x)
+                            drag = target
+                            haptics.tick()
+                            scrubNow((target * durationMs).toLong())
+                        },
                         onHorizontalDrag = { change, _ ->
-                            drag = (change.position.x / size.width).coerceIn(0f, 1f)
+                            val target = fraction(change.position.x)
+                            drag = target
                             change.consume()
-                            scrubNow((drag!! * durationMs).toLong())
+                            scrubNow((target * durationMs).toLong())
                         },
                         onDragEnd = { drag?.let { seekNow((it * durationMs).toLong()) }; drag = null },
                         onDragCancel = { drag = null; cancelNow() },
@@ -899,40 +968,77 @@ private fun SeekBar(positionMs: Long, durationMs: Long, plan: SkipPlan, playing:
         ) {
             val fraction = drag ?: if (enabled) (displayed.longValue.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
             val track = thickness.dp.toPx()
+            val margin = inset.toPx()
+            val length = (size.width - 2 * margin).coerceAtLeast(0f)
             val gap = 2.dp.toPx()
             val y = size.height / 2
             val radius = CornerRadius(track / 2)
-            val bounds = listOf(0f) + edges + listOf(1f)
+            val backing = track + 1.dp.toPx()
+            drawRoundRect(Color(0xB3121523), Offset(margin, y - backing / 2),
+                Size(length, backing), CornerRadius(backing / 2))
             for (i in 0 until bounds.size - 1) {
-                val start = bounds[i] * size.width + if (i > 0) gap / 2 else 0f
-                val end = bounds[i + 1] * size.width - if (i < bounds.size - 2) gap / 2 else 0f
+                val start = margin + bounds[i] * length + if (i > 0) gap / 2 else 0f
+                val end = margin + bounds[i + 1] * length - if (i < bounds.size - 2) gap / 2 else 0f
                 if (end <= start) continue
-                // Opening and ending stand out as lighter segments of the line, so a skip is visible before it happens.
                 val middle = ((bounds[i] + bounds[i + 1]) / 2 * durationMs).toLong()
-                drawRoundRect(Color.White.copy(alpha = if (chapterAt(middle, plan) != null) 0.55f else 0.28f), Offset(start, y - track / 2), Size(end - start, track), radius)
+                val chapterColor = when {
+                    skipTarget(middle, plan.opening) != null -> Color(0xFFDAB0FF)
+                    skipTarget(middle, plan.ending) != null -> Color(0xFF8EE6DB)
+                    else -> null
+                }
+                drawRoundRect(chapterColor ?: Color(0xFF676A7D),
+                    Offset(start, y - track / 2), Size(end - start, track), radius)
                 hover?.let { h ->
-                    val to = minOf(end, h * size.width)
+                    val to = minOf(end, margin + h * length)
                     if (to > start) drawRoundRect(Color.White.copy(alpha = 0.22f), Offset(start, y - track / 2), Size(to - start, track), radius)
                 }
-                val played = minOf(end, fraction * size.width)
-                if (played > start) drawRoundRect(accent, Offset(start, y - track / 2), Size(played - start, track), radius)
+                val played = minOf(end, margin + fraction * length)
+                if (played > start) drawRoundRect(chapterColor?.let {
+                    if (skipTarget(middle, plan.opening) != null) Color(0xFFF0D6FF) else Color(0xFFBAFFF3)
+                } ?: accent, Offset(start, y - track / 2), Size(played - start, track), radius)
             }
-            // The thumb appears only when it can be grabbed, as on YouTube.
-            drawCircle(accent, radius = if (drag != null) 8.dp.toPx() else 6.dp.toPx(), center = Offset(size.width * fraction, y))
+            if (enabled) drawGlassThumb(accent, if (drag != null) 8.dp.toPx() else 6.dp.toPx(), Offset(margin + length * fraction, y), glass)
         }
-        val preview = drag ?: hover
+        val pill = seekFeedback?.takeIf { enabled && drag == null }
+        var lastPill by remember { mutableStateOf<SeekStep?>(null) }
+        if (pill != null) lastPill = pill
+        val margin = with(androidx.compose.ui.platform.LocalDensity.current) { inset.toPx() }
+        var pillWidth by remember { mutableIntStateOf(0) }
+        AnimatedVisibility(
+            visible = pill != null,
+            enter = fadeIn(tween(AniMixMotion.Fast)) + androidx.compose.animation.scaleIn(tween(AniMixMotion.Fast), initialScale = .55f),
+            exit = fadeOut(tween(AniMixMotion.Fast)) + androidx.compose.animation.scaleOut(tween(AniMixMotion.Fast), targetScale = .55f),
+            modifier = Modifier.align(Alignment.CenterStart).offset {
+                val fraction = if (enabled) (displayed.longValue.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
+                val x = margin + fraction * (widthPx - 2 * margin) - pillWidth / 2f
+                IntOffset(x.coerceIn(0f, (widthPx - pillWidth).coerceAtLeast(0f)).roundToInt(), 0)
+            },
+        ) {
+            lastPill?.let { step ->
+                val label = seekStepLabel(step.deltaMs)
+                Box(
+                    Modifier.onSizeChanged { pillWidth = it.width }.heightIn(min = 24.dp)
+                        .background(accent, AniMixTheme.shapes.pill)
+                        .semantics { contentDescription = "Перемотка $label секунд" }
+                        .padding(horizontal = 8.dp, vertical = 2.dp),
+                    contentAlignment = Alignment.Center,
+                ) { Txt(label, AniMixTheme.type.label, color = Color(0xFF1F1932), maxLines = 1) }
+            }
+        }
+        val preview = drag ?: hover.takeUnless { pill != null }
         if (enabled && preview != null) {
             val ms = (preview * durationMs).toLong()
             var bubbleWidth by remember { mutableIntStateOf(0) }
-            val x = (preview * widthPx - bubbleWidth / 2f).coerceIn(0f, (widthPx - bubbleWidth).coerceAtLeast(0f))
+            val x = (margin + preview * (widthPx - 2 * margin) - bubbleWidth / 2f).coerceIn(0f, (widthPx - bubbleWidth).coerceAtLeast(0f))
             Column(
-                Modifier.offset { androidx.compose.ui.unit.IntOffset(x.toInt(), (-34).dp.roundToPx()) }
+                Modifier.offset { IntOffset(x.toInt(), (if (chapterAt(ms, plan) != null) -46 else -30).dp.roundToPx()) }
                     .onSizeChanged { bubbleWidth = it.width }
-                    .clip(AniMixTheme.shapes.small).background(Color(0xE6141418)).padding(horizontal = 10.dp, vertical = 5.dp),
+                    .frameGlass(AniMixTheme.shapes.medium)
+                    .padding(horizontal = 12.dp, vertical = 5.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 chapterAt(ms, plan)?.let { Txt(it, AniMixTheme.type.micro, color = Color.White.copy(alpha = 0.75f), maxLines = 1) }
-                Txt(timeLabel(ms), AniMixTheme.type.label, color = Color.White, maxLines = 1)
+                Txt("${timeLabel(ms)} / ${timeLabel(durationMs)}", AniMixTheme.type.label, color = Color.White, maxLines = 1)
             }
         }
     }
@@ -945,6 +1051,7 @@ private fun SeekBar(positionMs: Long, durationMs: Long, plan: SkipPlan, playing:
 @Composable
 private fun VolumeBar(volume: Float, onVolume: (Float) -> Unit) {
     val knob = 6.dp
+    val glass = LocalPlayerGlass.current != null
     fun level(x: Float, width: Float, inset: Float) = ((x - inset) / (width - 2 * inset)).coerceIn(0f, 1f)
     Canvas(
         Modifier.width(88.dp).height(32.dp)
@@ -957,8 +1064,18 @@ private fun VolumeBar(volume: Float, onVolume: (Float) -> Unit) {
         val length = size.width - 2 * inset
         drawRoundRect(Color.White.copy(alpha = 0.3f), Offset(inset, y - track / 2), Size(length, track), CornerRadius(track / 2))
         drawRoundRect(Color.White, Offset(inset, y - track / 2), Size(length * volume.coerceIn(0f, 1f), track), CornerRadius(track / 2))
-        drawCircle(Color.White, inset, Offset(inset + length * volume.coerceIn(0f, 1f), y))
+        drawGlassThumb(Color(0xFFE2EAFC), inset, Offset(inset + length * volume.coerceIn(0f, 1f), y), glass)
     }
+}
+
+private fun DrawScope.drawGlassThumb(color: Color, radius: Float, center: Offset, glass: Boolean) {
+    if (!glass) {
+        drawCircle(color, radius, center)
+        return
+    }
+    drawCircle(Color.Black.copy(alpha = 0.30f), radius, center + Offset(0f, 1.dp.toPx()))
+    drawCircle(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.94f), color.copy(alpha = 0.79f)),
+        startY = center.y - radius, endY = center.y + radius), radius, center)
 }
 /** A plain white icon button over the picture: 44 dp to tap, no backing. */
 @Composable
@@ -1012,7 +1129,7 @@ private fun GlassChip(text: String, onClick: () -> Unit) {
 }
 
 /**
- * The gear, the same in both players: speed, quality (with a short HD mark on the icon like YouTube's)
+ * The gear and quality badge share one tap target, with room for both to remain legible.
  * and, in «Плеер+», the glow around letterboxed pictures. It is never an empty list: a source with one
  * quality still names it and says there is nothing else to pick. «Без рамок» has its own action in the top bar.
  */
@@ -1020,14 +1137,24 @@ private fun GlassChip(text: String, onClick: () -> Unit) {
 private fun SettingsMenu(quality: String, qualities: List<String>, onQuality: (String) -> Unit, glow: Boolean?, onGlow: (Boolean) -> Unit,
     speed: Float = 1f, onSpeed: (Float) -> Unit = {}) {
     var open by remember { mutableStateOf(false) }
-    val colors = AniMixTheme.colors
+    val selectedInk = Color(0xFFE5DFFF)
+    val buttonShape = AniMixTheme.shapes.pill
+    val interaction = remember { MutableInteractionSource() }
     Box {
-        Box(Modifier.size(44.dp)) {
-            OverlayIcon(AniMixIcons.Settings, { open = !open }, description = "Настройки плеера · качество $quality" + (speed.takeIf { it != 1f }?.let { " · скорость ${speedLabel(it)}" } ?: ""))
-            // Only a short HD mark, as on YouTube; the exact quality is one tap away in the menu.
-            if ((lines(quality) ?: 0) >= 720) Txt("HD", AniMixTheme.type.micro, color = colors.onAccent, maxLines = 1,
-                modifier = Modifier.align(Alignment.TopEnd).padding(top = 7.dp, end = 4.dp).clip(AniMixTheme.shapes.small)
-                    .background(colors.accent).padding(horizontal = 3.dp))
+        Row(Modifier.widthIn(min = 44.dp).heightIn(min = 44.dp)
+            .pressScale(interaction, pressed = 0.94f).frameGlass(buttonShape)
+            .clickable(interaction, indication = androidx.compose.foundation.LocalIndication.current,
+                role = androidx.compose.ui.semantics.Role.Button) { open = !open }
+            .semantics {
+                contentDescription = "Настройки плеера · качество $quality" +
+                    (speed.takeIf { it != 1f }?.let { " · скорость ${speedLabel(it)}" } ?: "")
+            }.padding(horizontal = 10.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(AniMixIcons.Settings, null, Modifier.size(20.dp), tint = Color.White)
+            if ((lines(quality) ?: 0) >= 720) Txt("HD", AniMixTheme.type.micro, color = Color(0xFF1F1932), maxLines = 1,
+                modifier = Modifier.background(selectedInk, AniMixTheme.shapes.pill).padding(horizontal = 5.dp, vertical = 2.dp))
         }
         if (open) Popup(alignment = Alignment.TopEnd, offset = androidx.compose.ui.unit.IntOffset(0, with(androidx.compose.ui.platform.LocalDensity.current) { 48.dp.roundToPx() }),
             onDismissRequest = { open = false }, properties = PopupProperties(focusable = true)) {
@@ -1039,10 +1166,10 @@ private fun SettingsMenu(quality: String, qualities: List<String>, onQuality: (S
                     PlayerSpeeds.forEach { value ->
                         val selected = value == speed
                         Box(Modifier.weight(1f).heightIn(min = 40.dp).clip(AniMixTheme.shapes.pill)
-                            .background(if (selected) colors.accent else Color.Transparent)
+                            .background(if (selected) selectedInk else Color.Transparent)
                             .clickable(role = androidx.compose.ui.semantics.Role.RadioButton) { onSpeed(value) },
                             contentAlignment = Alignment.Center) {
-                            Txt(speedLabel(value), AniMixTheme.type.label, color = if (selected) colors.onAccent else Color.White, maxLines = 1)
+                            Txt(speedLabel(value), AniMixTheme.type.label, color = if (selected) Color(0xFF1F1932) else Color.White, maxLines = 1)
                         }
                     }
                 }
@@ -1052,14 +1179,14 @@ private fun SettingsMenu(quality: String, qualities: List<String>, onQuality: (S
                     val selected = label == quality
                     Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).clickable { open = false; onQuality(label) }.padding(horizontal = 16.dp),
                         verticalAlignment = Alignment.CenterVertically) {
-                        Txt(label, AniMixTheme.type.bodyStrong, color = if (selected) colors.accent else Color.White, modifier = Modifier.weight(1f))
-                        if (selected) Icon(AniMixIcons.Check, null, Modifier.size(16.dp), tint = colors.accent)
+                        Txt(label, AniMixTheme.type.bodyStrong, color = if (selected) selectedInk else Color.White, modifier = Modifier.weight(1f))
+                        if (selected) Icon(AniMixIcons.Check, null, Modifier.size(16.dp), tint = selectedInk)
                     }
                 } else {
                     // A downloaded file or a single-quality source: the one quality, and why there is no choice.
                     Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Txt(quality, AniMixTheme.type.bodyStrong, color = colors.accent, modifier = Modifier.weight(1f))
-                        Icon(AniMixIcons.Check, null, Modifier.size(16.dp), tint = colors.accent)
+                        Txt(quality, AniMixTheme.type.bodyStrong, color = selectedInk, modifier = Modifier.weight(1f))
+                        Icon(AniMixIcons.Check, null, Modifier.size(16.dp), tint = selectedInk)
                     }
                     Txt("Источник отдаёт только это качество", AniMixTheme.type.micro, color = Color.White.copy(alpha = 0.6f),
                         modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 6.dp))
@@ -1071,7 +1198,7 @@ private fun SettingsMenu(quality: String, qualities: List<String>, onQuality: (S
                     Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).clickable { onGlow(!glow) }.padding(horizontal = 16.dp),
                         verticalAlignment = Alignment.CenterVertically) {
                         Txt("Свечение рамок", AniMixTheme.type.bodyStrong, color = Color.White, modifier = Modifier.weight(1f))
-                        Txt(if (glow) "Вкл." else "Выкл.", AniMixTheme.type.label, color = if (glow) colors.accent else Color.White.copy(alpha = 0.6f))
+                        Txt(if (glow) "Вкл." else "Выкл.", AniMixTheme.type.label, color = if (glow) selectedInk else Color.White.copy(alpha = 0.6f))
                     }
                 }
             }
@@ -1142,19 +1269,6 @@ private fun AccentPill(text: String, icon: ImageVector?, remaining: (() -> Float
             })
         }
     }
-}
-
-@Composable
-private fun SeekBubble(seconds: Int, arrow: Boolean) {
-    val label = "${if (seconds > 0) "+" else "−"}${kotlin.math.abs(seconds)} с"
-    if (arrow) Box(Modifier.size(76.dp).clip(CircleShape).background(Color(0x99000000)), contentAlignment = Alignment.Center) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Icon(if (seconds < 0) AniMixIcons.SeekBack else AniMixIcons.SeekForward, null, Modifier.size(24.dp), tint = Color.White)
-            Txt(label, AniMixTheme.type.micro, color = Color.White)
-        }
-    }
-    else Txt(label, AniMixTheme.type.label, color = Color.White, maxLines = 1,
-        modifier = Modifier.clip(AniMixTheme.shapes.pill).background(Color(0x99000000)).padding(horizontal = 10.dp, vertical = 4.dp))
 }
 
 @Composable
@@ -1256,14 +1370,16 @@ private const val MaxFillZoom = 1.3f
 
 /** The native surface, fitted, or zoomed to fill in borderless mode. */
 @Composable
-private fun VideoArea(player: NativePlayer, state: PlayerSnapshot, zoomed: Boolean, glow: Boolean = true, onPicture: (androidx.compose.ui.geometry.Rect) -> Unit = {}) {
+private fun VideoArea(player: NativePlayer, state: PlayerSnapshot, zoomed: Boolean, glow: Boolean, onPicture: ((androidx.compose.ui.geometry.Rect) -> Unit)?) {
     var area by remember { mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }
-    BoxWithConstraints(Modifier.fillMaxSize().clipToBounds().onGloballyPositioned { area = it.boundsInRoot() }, contentAlignment = Alignment.Center) {
+    BoxWithConstraints(Modifier.fillMaxSize().clipToBounds().then(
+        if (onPicture == null) Modifier else Modifier.onGloballyPositioned { area = it.boundsInRoot() }
+    ), contentAlignment = Alignment.Center) {
         val videoAspect = if (state.videoWidth > 0 && state.videoHeight > 0) state.videoWidth.toFloat() / state.videoHeight else 0f
         val containerAspect = if (maxHeight.value > 0) maxWidth.value / maxHeight.value else 0f
         val zoom = if (zoomed) fillZoom(containerAspect, videoAspect) else 1f
         // Where the picture is drawn on screen (fitted, or zoomed past the edges), for the glass capsules.
-        LaunchedEffect(area, videoAspect, zoom) {
+        if (onPicture != null) LaunchedEffect(area, videoAspect, zoom) {
             if (area.width <= 0f || videoAspect <= 0f) return@LaunchedEffect
             val fitWidth = if (area.width / area.height > videoAspect) area.height * videoAspect else area.width
             val width = fitWidth * zoom
@@ -1291,35 +1407,4 @@ internal fun startQuality(qualities: List<String>, preferred: String?, cap: Int?
     return qualities.filter { lines(it) != null && lines(it)!! <= cap }.maxByOrNull { lines(it)!! }
         ?: qualities.filter { lines(it) != null }.minByOrNull { lines(it)!! }
         ?: qualities.first()
-}
-
-
-/**
- * The answer to a double tap while the controls are hidden: on that side of the picture a soft wave
- * spreads from the edge and fades, under the sum that [SeekBubble] writes. Each tap of a run ([pulse])
- * starts it again. Quiet light only: no colour, no frame. Taken from CineMix 1.0.9.
- */
-@Composable
-private fun SeekWave(pulse: Int, side: Int, visible: Boolean, modifier: Modifier = Modifier) {
-    if (!LocalUiPerformance.current.animations) return
-    val wave = remember { androidx.compose.animation.core.Animatable(1f) }
-    LaunchedEffect(pulse) {
-        if (pulse == 0) return@LaunchedEffect
-        wave.snapTo(0f)
-        wave.animateTo(1f, tween(650, easing = androidx.compose.animation.core.FastOutSlowInEasing))
-    }
-    val shade by androidx.compose.animation.core.animateFloatAsState(if (visible) 1f else 0f, tween(if (visible) 120 else 260), label = "seek shade")
-    if (shade <= 0f && wave.value >= 1f) return
-    val right = side > 0
-    Box(modifier) {
-        Box(Modifier.fillMaxHeight().fillMaxWidth(0.38f).align(if (right) Alignment.CenterEnd else Alignment.CenterStart)
-            .clip(androidx.compose.foundation.shape.RoundedCornerShape(
-                topStartPercent = if (right) 50 else 0, bottomStartPercent = if (right) 50 else 0,
-                topEndPercent = if (right) 0 else 50, bottomEndPercent = if (right) 0 else 50))
-            .drawBehind {
-                val origin = androidx.compose.ui.geometry.Offset(if (right) size.width else 0f, size.height / 2)
-                drawRect(Color.White.copy(alpha = 0.06f * shade))
-                drawCircle(Color.White.copy(alpha = 0.16f * (1f - wave.value)), radius = size.maxDimension * (0.2f + wave.value), center = origin)
-            })
-    }
 }

@@ -3,7 +3,6 @@ package app.animix.android
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
-import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -13,7 +12,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.lifecycle.lifecycleScope
+import androidx.core.view.WindowCompat
 import app.animix.App
 import app.animix.ui.theme.at
 import app.animix.ui.navigation.Navigator
@@ -21,6 +20,7 @@ import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private var pendingLink by mutableStateOf<String?>(null)
+    private var darkSystemBars: Boolean? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
@@ -34,9 +34,8 @@ class MainActivity : ComponentActivity() {
             val dark = app.animix.ui.theme.themeColors(settings.themeMode.at(level.level), isSystemInDarkTheme()).isDark
             // Status and navigation bar icons follow the app theme, not only the system one.
             LaunchedEffect(dark) {
-                val style = if (dark) SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
-                else SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
-                enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
+                darkSystemBars = dark
+                applySystemBarAppearance()
             }
             val navigator = remember { Navigator() }
             val link = pendingLink
@@ -48,6 +47,31 @@ class MainActivity : ComponentActivity() {
             }
             App(graph, navigator = navigator, onExit = { finish() })
         }
+    }
+
+    private fun applySystemBarAppearance() {
+        val dark = darkSystemBars ?: return
+        if (isInPictureInPictureMode) return
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = !dark
+            isAppearanceLightNavigationBars = !dark
+        }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        // Fullscreen playback owns a dialog window. The activity restores its own appearance on return.
+        if (hasFocus) applySystemBarAppearance()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        applySystemBarAppearance()
+    }
+
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        applySystemBarAppearance()
     }
 
     override fun onNewIntent(intent: Intent) {

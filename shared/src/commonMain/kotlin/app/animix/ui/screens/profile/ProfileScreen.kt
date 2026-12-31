@@ -14,13 +14,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.animix.AppGraph
@@ -42,13 +43,14 @@ fun ProfileScreen(graph: AppGraph, navigator: Navigator, contentPadding: Padding
     val stats = remember(library) { library.stats() }
     val level by graph.level.collectAsState()
     val badge = achievements.firstOrNull { it.unlocked && it.achievement.id == library.profile.badgeAchievementId }
+    val design = profileDesign(library.profile.design)
     // The page takes its mood from the person's own banner (or avatar), blurred behind the plates.
     app.animix.Ambient(library.profile.banner?.url ?: library.profile.avatar?.url)
     Box(Modifier.fillMaxSize()) {
-    ProfileDesignLayer(profileDesign(library.profile.design), Modifier.fillMaxWidth().height(ProfileDesignHeight), animated = true)
+    if (design != null) ProfileDesignLayer(design, Modifier.fillMaxWidth().height(132.dp), animated = false)
     ScreenColumn(contentPadding) {
         Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Txt("Профиль", AniMixTheme.type.title, modifier = Modifier.weight(1f))
+            Txt("Профиль", AniMixTheme.type.display, modifier = Modifier.weight(1f))
             IconCircle(AniMixIcons.Edit, { navigator.push(Route.EditProfile()) }, contentDescription = "Редактировать профиль")
             Spacer(Modifier.width(8.dp))
             // Notifications live in the menu; the menu button carries their unread count, so the header
@@ -65,12 +67,10 @@ fun ProfileScreen(graph: AppGraph, navigator: Navigator, contentPadding: Padding
         // Editing is the pencil in the header; a tap on one's own avatar is not a hidden second way in.
         // Presence was the server's; a local profile shows no «в сети».
         ProfileIdentity(library.profile, badge,
-            onBadge = { navigator.push(Route.Achievements) }, level = level)
-        Spacer(Modifier.height(20.dp))
-        // The person stays on the page itself; their numbers sit on frosted plates over the soft
-        // backdrop of their own banner, one plate per subject.
+            onBadge = { navigator.push(Route.Achievements) }, level = level, prominent = true)
+        Spacer(Modifier.height(24.dp))
+        Txt("Мои просмотры", AniMixTheme.type.heading, Modifier.padding(bottom = 10.dp))
         GlassPlate {
-            // The fourth number used to be friends; awards are the one that grows with the person here.
             ProfileStats(listOf(
                 StatItem(profileHours(stats.totalMinutes), "часов в AniMix"),
                 StatItem(stats.episodes.toString(), "серий"),
@@ -78,30 +78,45 @@ fun ProfileScreen(graph: AppGraph, navigator: Navigator, contentPadding: Padding
                 StatItem(achievements.count { it.unlocked }.toString(), "наград") { navigator.push(Route.Achievements) },
             ))
         }
-        Spacer(Modifier.height(12.dp))
-        GlassPlate { CollectionDistribution(library, onOpen = { navigator.select(Tab.Lists) }) }
-        Spacer(Modifier.height(12.dp))
-        GlassPlate {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Txt("Активность", AniMixTheme.type.heading, modifier = Modifier.weight(1f))
-                if (stats.streak > 0) {
-                    Icon(AniMixIcons.Flame, null, Modifier.size(16.dp), tint = AniMixTheme.colors.accent)
-                    Spacer(Modifier.width(6.dp))
-                    Txt("${stats.streak} ${profileDaysWord(stats.streak)} подряд", AniMixTheme.type.caption)
-                } else Txt("14 дней", AniMixTheme.type.caption)
+        Spacer(Modifier.height(24.dp))
+        val collection: @Composable (Modifier) -> Unit = { modifier ->
+            GlassPlate(modifier) { CollectionDistribution(library, onOpen = { navigator.select(Tab.Lists) }) }
+        }
+        val activity: @Composable (Modifier) -> Unit = { modifier ->
+            Column(modifier.fillMaxWidth().padding(4.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Txt("Активность", AniMixTheme.type.heading, modifier = Modifier.weight(1f))
+                    if (stats.streak > 0) {
+                        Icon(AniMixIcons.Flame, null, Modifier.size(16.dp), tint = AniMixTheme.colors.accentText)
+                        Spacer(Modifier.width(6.dp))
+                        Txt("${stats.streak} ${profileDaysWord(stats.streak)} подряд", AniMixTheme.type.caption)
+                    } else Txt("14 дней", AniMixTheme.type.caption)
+                }
+                Spacer(Modifier.height(12.dp))
+                if (stats.lastDays.all { it == 0 }) {
+                    Txt("Здесь появятся ваши просмотры за последние 14 дней.", AniMixTheme.type.caption)
+                } else {
+                    ActivityChart(stats.lastDays)
+                    if (stats.bestStreak > 1) Txt("Рекорд за всё время · ${stats.bestStreak} ${profileDaysWord(stats.bestStreak)}",
+                        AniMixTheme.type.micro, modifier = Modifier.padding(top = 8.dp))
+                }
             }
-            Spacer(Modifier.height(12.dp))
-            if (stats.lastDays.all { it == 0 }) {
-                Txt("Здесь появятся ваши просмотры. Досмотренная серия сегодня начнёт серию дней.", AniMixTheme.type.caption)
-            } else {
-                ActivityChart(stats.lastDays)
-                if (stats.bestStreak > 1) Txt("Рекорд: ${stats.bestStreak} ${profileDaysWord(stats.bestStreak)} подряд",
-                    AniMixTheme.type.micro, modifier = Modifier.padding(top = 8.dp))
+        }
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val fontScale = androidx.compose.ui.platform.LocalDensity.current.fontScale
+            if (maxWidth >= 620.dp && fontScale <= 1.15f) {
+                Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+                    collection(Modifier.weight(1.15f))
+                    activity(Modifier.weight(1f))
+                }
+            } else Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
+                collection(Modifier)
+                activity(Modifier)
             }
         }
         if (stats.topGenres.isNotEmpty()) {
-            Spacer(Modifier.height(12.dp))
-            GlassPlate {
+            Spacer(Modifier.height(24.dp))
+            Column(Modifier.fillMaxWidth()) {
                 Txt("Любимые жанры", AniMixTheme.type.heading)
                 Spacer(Modifier.height(12.dp))
                 GenreTaste(stats.topGenres)
@@ -111,68 +126,59 @@ fun ProfileScreen(graph: AppGraph, navigator: Navigator, contentPadding: Padding
     }
 }
 
-/**
- * A frosted plate for one subject of a profile (numbers, collection, activity, genres): translucent
- * surface with the shared rim; a solid surface in battery saving. The same on one's own and a friend's page.
- */
+/** Groups related profile information on the same surface on both local and online profiles. */
 @Composable
 internal fun GlassPlate(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-    Column(modifier.fillMaxWidth().glass(AniMixTheme.shapes.large, tint = 0.55f, backdrop = false).padding(16.dp), content = content)
+    Column(modifier.fillMaxWidth().background(AniMixTheme.colors.surfaceRaised, AniMixTheme.shapes.large)
+        .padding(16.dp), content = content)
 }
 @Composable
 internal fun ProfileIdentity(profile: LocalProfile, badge: AchievementProgress?, onEdit: (() -> Unit)? = null, onBadge: (() -> Unit)? = null,
-    level: ProfileLevel? = null, online: Boolean? = null, lastSeenAt: Long? = null) {
+    level: ProfileLevel? = null, online: Boolean? = null, lastSeenAt: Long? = null, prominent: Boolean = false) {
     val colors = AniMixTheme.colors
     val avatarInteraction = remember { MutableInteractionSource() }
     val badgeInteraction = remember { MutableInteractionSource() }
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val wide = maxWidth >= 600.dp
         val avatarSize = if (wide) 104.dp else 88.dp
-        val bannerHeight = if (wide) 204.dp else 152.dp
-        Column {
-            // The avatar overlaps the banner's edge; the name and presence sit to its right, under the banner.
-            Box(Modifier.fillMaxWidth()) {
-                ProfileBanner(profile.banner, Modifier.fillMaxWidth().height(bannerHeight), design = profileDesign(profile.design))
-                Row(Modifier.fillMaxWidth().padding(top = bannerHeight - avatarSize / 2, start = 16.dp)) {
-                    ProfileAvatar(profile, avatarSize, level = level, animatedFrame = true,
-                        clickModifier = Modifier
-                        .then(if (onEdit != null) Modifier.semantics { contentDescription = "Изменить аватар и оформление профиля" }
-                            .clickable(avatarInteraction, indication = androidx.compose.foundation.LocalIndication.current, role = Role.Button, onClick = onEdit)
-                            .focusOutline(avatarInteraction, CircleShape) else Modifier))
-                    Spacer(Modifier.width(14.dp))
-                    // The name sits right under the banner edge, centred on the lower half of the avatar: no dead band.
-                    Column(Modifier.weight(1f).heightIn(min = avatarSize / 2).padding(top = avatarSize / 2 + 4.dp), verticalArrangement = Arrangement.Center) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                          // The name with its badge on the left, the presence opposite it: one line, no extra band.
-                          Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                            Txt(profile.name, if (wide) AniMixTheme.type.title else AniMixTheme.type.heading, modifier = Modifier.weight(1f, fill = false))
-                            if (badge != null) {
-                                Box(Modifier.size(40.dp).semantics { contentDescription = "Значок профиля: ${badge.achievement.name}" }
-                                    .then(if (onBadge != null) Modifier.clip(CircleShape)
-                                        .clickable(badgeInteraction, indication = androidx.compose.foundation.LocalIndication.current, role = Role.Button, onClick = onBadge)
-                                        .focusOutline(badgeInteraction, CircleShape) else Modifier), contentAlignment = Alignment.Center) {
-                                    AchievementIcon(badge.achievement, true, 28.dp)
-                                }
-                            }
-                          }
-                          // «В сети» is short and sits opposite the name; a long «В сети вчера в 21:40» would squeeze it, so it goes below.
-                          if (online == true) {
-                              Spacer(Modifier.width(8.dp))
-                              PresenceLine(online, lastSeenAt, Modifier.widthIn(max = if (wide) 260.dp else 150.dp).clip(AniMixTheme.shapes.pill)
-                                  .background(colors.chip).padding(horizontal = 10.dp, vertical = 5.dp))
-                          }
-                        }
-                        profile.handle?.takeIf { it.isNotBlank() }?.let {
-                            Txt("@$it", AniMixTheme.type.caption, color = colors.textSecondary)
-                        }
-                        if (online != true && lastSeenAt != null) PresenceLine(online, lastSeenAt, Modifier.padding(top = 4.dp))
+        val bannerHeight = if (wide) 184.dp else if (prominent) 148.dp else 128.dp
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Box(Modifier.fillMaxWidth().height(bannerHeight + avatarSize / 2), contentAlignment = Alignment.BottomCenter) {
+                ProfileBanner(profile.banner, Modifier.align(Alignment.TopCenter).fillMaxWidth().height(bannerHeight),
+                    design = profileDesign(profile.design))
+                ProfileAvatar(profile, avatarSize, level = level, animatedFrame = true,
+                    clickModifier = if (onEdit == null) Modifier else Modifier
+                        .semantics { contentDescription = "Изменить аватар и оформление профиля" }
+                        .clickable(avatarInteraction, indication = androidx.compose.foundation.LocalIndication.current,
+                            role = Role.Button, onClick = onEdit)
+                        .focusOutline(avatarInteraction, CircleShape))
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                Txt(profile.name, if (prominent) AniMixTheme.type.title else AniMixTheme.type.heading,
+                    maxLines = 2, align = androidx.compose.ui.text.style.TextAlign.Center,
+                    modifier = Modifier.weight(1f, fill = false))
+                if (badge != null) {
+                    Box(Modifier.size(40.dp).then(if (colors.isDark) Modifier else Modifier.clip(CircleShape)
+                        .background(colors.accentStrong.copy(alpha = 0.18f)))
+                        .semantics { contentDescription = "Значок профиля: ${badge.achievement.name}" }
+                        .then(if (onBadge == null) Modifier else Modifier.clip(CircleShape)
+                            .clickable(badgeInteraction, indication = androidx.compose.foundation.LocalIndication.current,
+                                role = Role.Button, onClick = onBadge)
+                            .focusOutline(badgeInteraction, CircleShape)), contentAlignment = Alignment.Center) {
+                        AchievementIcon(badge.achievement, true, 28.dp)
                     }
                 }
             }
-            // «О себе» follows the name closely and reads as part of the person, not as a separate block.
+            profile.handle?.takeIf { it.isNotBlank() }?.let {
+                Txt("@$it", AniMixTheme.type.caption, color = colors.textSecondary)
+            }
+            if (online == true || lastSeenAt != null) PresenceLine(online, lastSeenAt, Modifier.padding(top = 4.dp))
             if (profile.about.isNotBlank()) {
                 Spacer(Modifier.height(12.dp))
-                Txt(profile.about, AniMixTheme.type.body, color = colors.textSecondary, modifier = Modifier.padding(horizontal = 4.dp))
+                Txt(profile.about, AniMixTheme.type.body, color = colors.textSecondary,
+                    modifier = Modifier.widthIn(max = 600.dp).padding(horizontal = 4.dp),
+                    align = androidx.compose.ui.text.style.TextAlign.Center)
             }
         }
     }
@@ -184,21 +190,16 @@ internal fun ProfileBanner(media: ProfileMedia?, modifier: Modifier = Modifier, 
     val model = remember(media) { media?.imageModel() }
     Box(modifier.clip(AniMixTheme.shapes.large).background(colors.surfaceRaised)) {
         // Without a photo of one's own, the chosen design is the cover: the level reward is seen in full.
-        if (design != null && model == null) Canvas(Modifier.fillMaxSize()) {
-            drawRect(Brush.linearGradient(listOf(colors.surfaceRaised, colors.accentSoft, colors.surface)))
-        }
         if (design != null && model == null) ProfileDesignLayer(design, Modifier.fillMaxSize(), animated = true, fade = false)
         // The default cover uses the existing palette, also serving as the failed-image fallback.
         else Canvas(Modifier.fillMaxSize()) {
-            drawRect(Brush.linearGradient(listOf(colors.surfaceRaised, colors.accentSoft, colors.surface)))
-            drawCircle(colors.accent.copy(alpha = 0.13f), size.width * 0.35f, Offset(size.width * 0.82f, size.height * 0.2f))
+            drawRect(colors.accentSoft)
             val horizon = Path().apply {
                 moveTo(0f, size.height * 0.85f)
                 cubicTo(size.width * 0.3f, size.height * 0.05f, size.width * 0.65f, size.height * 1.1f, size.width, size.height * 0.35f)
                 lineTo(size.width, size.height); lineTo(0f, size.height); close()
             }
-            drawPath(horizon, colors.accent.copy(alpha = 0.16f))
-            drawRect(Brush.verticalGradient(listOf(Color.Transparent, colors.surface.copy(alpha = 0.4f))))
+            drawPath(horizon, colors.accent.copy(alpha = 0.09f))
         }
         if (model != null) {
             RemoteImage(model, Modifier.fillMaxSize(), shape = AniMixTheme.shapes.large, placeholder = false)
@@ -250,9 +251,10 @@ private fun LevelRing(level: ProfileLevel, modifier: Modifier) {
                 style = Stroke(stroke, cap = androidx.compose.ui.graphics.StrokeCap.Round))
         }
         Box(Modifier.align(Alignment.TopCenter).offset(y = (-9).dp).clip(AniMixTheme.shapes.pill)
-            .background(colors.background).padding(2.dp).clip(AniMixTheme.shapes.pill).background(colors.accent)
+            .background(colors.background).padding(2.dp).clip(AniMixTheme.shapes.pill)
+            .background(colors.accentStrong)
             .padding(horizontal = 8.dp, vertical = 1.dp), contentAlignment = Alignment.Center) {
-            Txt("${level.level}", AniMixTheme.type.label, color = colors.onAccent, maxLines = 1)
+            Txt("${level.level}", AniMixTheme.type.label, color = colors.onSolidAccent, maxLines = 1)
         }
     }
 }
@@ -270,26 +272,35 @@ internal data class StatItem(val value: String, val label: String, val onClick: 
  */
 @Composable
 internal fun ProfileStats(items: List<StatItem>) {
+    if (items.isEmpty()) return
     val density = androidx.compose.ui.platform.LocalDensity.current
+    val colors = AniMixTheme.colors
+    val type = AniMixTheme.type
+    val measurer = rememberTextMeasurer()
+    val shown = items.map { item -> item.value.toLongOrNull()?.takeIf { it >= 1000 }?.let(::groupThousands) ?: item.value }
     BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val columns = if (maxWidth / items.size < 86.dp * density.fontScale) 2 else items.size
-        val columnWidth = with(density) { (maxWidth / columns - 8.dp).roundToPx() }
-        val shown = items.map { item -> item.value.toLongOrNull()?.takeIf { it >= 1000 }?.let(::groupThousands) ?: item.value }
-        val type = AniMixTheme.type
-        val measurer = androidx.compose.ui.text.rememberTextMeasurer()
+        val gap = 12.dp
+        val fourWidth = with(density) { ((maxWidth - gap * (items.size - 1)) / items.size).roundToPx() }
+        val singleRow = shown.all { measurer.measure(it, type.heading, softWrap = false, maxLines = 1).size.width <= fourWidth } &&
+            items.all { measurer.measure(it.label, type.micro, softWrap = false, maxLines = 1).size.width <= fourWidth }
+        val columns = if (singleRow) items.size else minOf(2, items.size)
+        val columnWidth = (maxWidth - gap * (columns - 1)) / columns
+        val columnPixels = with(density) { columnWidth.roundToPx() }
         val style = listOf(type.title, type.heading, type.subheading).firstOrNull { candidate ->
-            shown.all { measurer.measure(it, candidate, softWrap = false, maxLines = 1).size.width <= columnWidth }
+            shown.all { measurer.measure(it, candidate, softWrap = false, maxLines = 1).size.width <= columnPixels }
         } ?: type.body
-        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             items.indices.chunked(columns).forEach { row ->
-                Row(Modifier.fillMaxWidth()) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap, Alignment.CenterHorizontally)) {
                     row.forEach { index ->
                         val item = items[index]
-                        Column(Modifier.weight(1f).padding(end = 8.dp)
-                            .then(if (item.onClick != null) Modifier.clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = item.onClick) else Modifier)) {
-                            Txt(shown[index], style, maxLines = 1)
+                        Column(Modifier.width(columnWidth)
+                            .then(if (item.onClick != null) Modifier.clickable(role = Role.Button, onClick = item.onClick) else Modifier),
+                            horizontalAlignment = Alignment.CenterHorizontally) {
+                            Txt(shown[index], style, maxLines = 1, align = TextAlign.Center,
+                                color = if (item.onClick != null) colors.accentText else colors.textPrimary)
                             Spacer(Modifier.height(4.dp))
-                            Txt(item.label, AniMixTheme.type.micro, maxLines = 2)
+                            Txt(item.label, type.micro, align = TextAlign.Center)
                         }
                     }
                 }
@@ -310,8 +321,8 @@ internal fun CollectionDistribution(byStatus: Map<ListStatus, Int>, onOpen: (() 
     val total = counts.sum()
     // One family with the activity bars: the accent and its lighter steps for what is watched and planned,
     // quiet neutrals for what is put aside. The legend names every colour; the numbers carry the meaning.
-    val palette = listOf(colors.accent, colors.accent.copy(alpha = 0.68f), colors.accent.copy(alpha = 0.36f),
-        colors.textSecondary.copy(alpha = 0.6f), colors.textMuted.copy(alpha = 0.45f))
+    val palette = if (colors.isDark) listOf(colors.accent, Color(0xFF8ACDBB), Color(0xFFCAB6F3), Color(0xFFCA9DB8), Color(0xFF808D9B))
+        else listOf(colors.accent, Color(0xFF477E6D), Color(0xFF74619C), Color(0xFF9B577D), Color(0xFF69717D))
     var filled by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { filled = true }
     val grow by app.animix.ui.theme.animateMotionFloatAsState(if (filled && total > 0) 1f else 0f, androidx.compose.animation.core.tween(AniMixMotion.Page * 2))

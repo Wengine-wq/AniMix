@@ -4,8 +4,11 @@ import app.animix.core.AppJson
 import app.animix.core.DiskStore
 import app.animix.core.nowMillis
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
@@ -30,6 +33,14 @@ class ResponseCache(
     private val memory = LinkedHashMap<String, Entry>()
     private val inFlight = HashMap<String, CompletableDeferred<JsonElement>>()
     private val lock = Mutex()
+
+    /** A locally available answer that can be shown while [get] refreshes it. */
+    internal suspend fun <T> peek(key: String, serializer: KSerializer<T>): T? {
+        val entry = lock.withLock { memory[key] } ?: readDisk(key)?.also { remember(key, it) }
+        return entry?.takeIf { nowMillis() - it.savedAt <= staleLimit.inWholeMilliseconds }?.let {
+            runCatching { AppJson.decodeFromJsonElement(serializer, it.value) }.getOrNull()
+        }
+    }
 
     suspend fun <T> get(
         key: String,
@@ -61,6 +72,9 @@ class ResponseCache(
             disk.write(fileName(key), AppJson.encodeToString(Entry.serializer(), entry))
             deferred.complete(element)
             return value
+        } catch (cancel: CancellationException) {
+            deferred.completeExceptionally(cancel)
+            throw cancel
         } catch (error: Throwable) {
             val stale = lock.withLock { memory[key] } ?: readDisk(key)
             if (stale != null && nowMillis() - stale.savedAt <= staleLimit.inWholeMilliseconds) {
@@ -73,7 +87,7 @@ class ResponseCache(
             deferred.completeExceptionally(error)
             throw error
         } finally {
-            lock.withLock { inFlight.remove(key) }
+            withContext(NonCancellable) { lock.withLock { inFlight.remove(key) } }
         }
     }
 

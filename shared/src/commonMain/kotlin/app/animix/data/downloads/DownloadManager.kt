@@ -3,6 +3,7 @@ package app.animix.data.downloads
 import app.animix.core.AppLog
 import app.animix.core.AppJson
 import app.animix.core.nowMillis
+import app.animix.data.DownloadSlots
 import app.animix.data.playback.KodikResolver
 import app.animix.model.Anime
 import app.animix.model.Dubbing
@@ -11,10 +12,14 @@ import io.ktor.client.HttpClient
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
 
 @Serializable enum class DownloadStatus { Queued, Resolving, Downloading, Assembling, Paused, Failed, Completed }
 
@@ -31,8 +36,25 @@ import kotlinx.serialization.Serializable
     val downloadedBytes: Long = 0,
     val file: String? = null,
     val error: String? = null,
+    @Transient val totalTransferBytes: Long? = null,
+    @Transient val bytesPerSecond: Long? = null,
+    @Transient val retrying: Boolean = false,
 ) {
-    val active get() = status in setOf(DownloadStatus.Resolving, DownloadStatus.Downloading, DownloadStatus.Assembling)
+    val active get() = status == DownloadStatus.Resolving || status == DownloadStatus.Downloading || status == DownloadStatus.Assembling
+    val progressFraction: Float? get() = when {
+        status == DownloadStatus.Completed -> 1f
+        totalTransferBytes != null && totalTransferBytes > 0 && status != DownloadStatus.Assembling ->
+            (downloadedBytes.toFloat() / totalTransferBytes).coerceIn(0f, .99f)
+        totalParts > 1 || status == DownloadStatus.Assembling && totalParts > 0 ->
+            (completedParts.toFloat() / totalParts).coerceIn(0f, .99f)
+        else -> null
+    }
+    val remainingSeconds: Long? get() {
+        if (status != DownloadStatus.Downloading || retrying) return null
+        val rate = bytesPerSecond?.takeIf { it > 0 } ?: return null
+        val remaining = totalTransferBytes?.minus(downloadedBytes)?.takeIf { it > 0 } ?: return null
+        return (remaining - 1) / rate + 1
+    }
 }
 
 /** Persistent queue. Resolve an episode only when a worker can start it. */
@@ -45,7 +67,7 @@ class DownloadManager(
     /** Pauses between attempts after a network drop (screen off, Wi-Fi switching): about four minutes in all. */
     private val retryDelaysMs: List<Long> = listOf(3_000, 8_000, 15_000, 30_000, 60_000, 120_000),
     parallelism: () -> Int = { 3 },
-    private val concurrentDownloads: () -> Int = { 1 },
+    private val concurrentDownloads: StateFlow<Int> = MutableStateFlow(1),
     private val onCompleted: (String) -> Unit = {},
 ) {
     private val pipeline = HlsDownload(http, files, assembler, parallelism)
@@ -56,24 +78,45 @@ class DownloadManager(
     private val lock = Mutex()
     private val ready = CompletableDeferred<Unit>()
     private val wake = Channel<Unit>(Channel.CONFLATED)
-    private data class Progress(val id: String, val done: Int, val total: Int, val bytes: Long, val muxing: Boolean)
+    private data class Progress(val id: String, val job: Job, val attempt: Any, val done: Int, val total: Int, val bytes: Long,
+        val length: Long?, val muxing: Boolean)
+    private data class RateSample(val started: TimeMark, val bytes: Long, val rate: Long? = null)
     private val progressUpdates = Channel<Progress>(Channel.BUFFERED)
     private val activeJobs = mutableMapOf<String, Job>()
+    private val activeAttempts = mutableMapOf<String, Any>()
+    private val transferRates = mutableMapOf<String, RateSample>()
     private var lastPersist = 0L
 
     init {
+        scope.launch {
+            concurrentDownloads.collect { wake.trySend(Unit) }
+        }
         scope.launch(Dispatchers.IO) {
             if (!awaitStorage()) return@launch
             for (event in progressUpdates) {
                 try {
+                    var displayed: DownloadItem? = null
                     update(event.id) { current ->
-                        if (current.status in setOf(DownloadStatus.Paused, DownloadStatus.Completed, DownloadStatus.Failed)) current else current.copy(
-                            status = if (event.muxing) DownloadStatus.Assembling else DownloadStatus.Downloading,
-                            completedParts = event.done, totalParts = event.total, downloadedBytes = event.bytes,
-                        )
+                        if (!current.active || activeJobs[event.id] !== event.job || activeAttempts[event.id] !== event.attempt) current else {
+                            val previous = transferRates[event.id]
+                            val elapsed = previous?.started?.elapsedNow()?.inWholeMilliseconds ?: 0L
+                            val sample = when {
+                                event.muxing -> null
+                                previous == null || event.bytes < previous.bytes -> RateSample(TimeSource.Monotonic.markNow(), event.bytes)
+                                elapsed >= 900 -> RateSample(TimeSource.Monotonic.markNow(), event.bytes,
+                                    ((event.bytes - previous.bytes) * 1000 / elapsed).takeIf { it > 0 })
+                                else -> previous
+                            }
+                            if (sample == null) transferRates.remove(event.id) else transferRates[event.id] = sample
+                            current.copy(
+                                status = if (event.muxing) DownloadStatus.Assembling else DownloadStatus.Downloading,
+                                completedParts = event.done, totalParts = event.total, downloadedBytes = event.bytes,
+                                totalTransferBytes = event.length, bytesPerSecond = sample?.rate, retrying = false,
+                            ).also { displayed = it }
+                        }
                     }
-                    mutable.value.firstOrNull { it.id == event.id }?.let { item ->
-                        downloadProgress(item.title, if (event.total > 0) (event.done * 100 / event.total).coerceIn(0, 100) else null)
+                    displayed?.let { item ->
+                        downloadProgress(item.title, item.progressFraction?.let { (it * 100).toInt() })
                     }
                 } catch (cancel: CancellationException) { throw cancel }
                 catch (_: Exception) {
@@ -86,7 +129,7 @@ class DownloadManager(
             if (!awaitStorage()) return@launch
             for (signal in wake) {
                 val jobs = lock.withLock {
-                    val slots = (concurrentDownloads().coerceIn(1, 2) - activeJobs.size).coerceAtLeast(0)
+                    val slots = (concurrentDownloads.value.coerceIn(DownloadSlots) - activeJobs.size).coerceAtLeast(0)
                     val next = mutable.value.filter { it.status == DownloadStatus.Queued && it.id !in activeJobs }.take(slots)
                     val ids = next.map { it.id }.toSet()
                     mutable.value = mutable.value.map { if (it.id in ids) it.copy(status = DownloadStatus.Resolving, error = null) else it }
@@ -99,7 +142,13 @@ class DownloadManager(
                 jobs.forEach { (id, job) ->
                     job.invokeOnCompletion {
                         scope.launch {
-                            lock.withLock { if (activeJobs[id] === job) activeJobs.remove(id) }
+                            lock.withLock {
+                                if (activeJobs[id] === job) {
+                                    activeJobs.remove(id)
+                                    activeAttempts.remove(id)
+                                    transferRates.remove(id)
+                                }
+                            }
                             wake.trySend(Unit)
                         }
                     }
@@ -171,11 +220,12 @@ class DownloadManager(
     suspend fun pause(id: String) = withContext(Dispatchers.IO) {
         ready.await()
         val job = lock.withLock {
-            mutable.value = mutable.value.map { if (it.id == id && it.status != DownloadStatus.Completed) it.copy(status = DownloadStatus.Paused) else it }
+            mutable.value = mutable.value.map { if (it.id == id && it.status != DownloadStatus.Completed)
+                it.copy(status = DownloadStatus.Paused, bytesPerSecond = null, retrying = false) else it }
             persist()
-            activeJobs[id]
+            activeJobs[id]?.also { it.cancel() }
         }
-        job?.cancelAndJoin()
+        job?.join()
     }
     suspend fun resume(id: String) = withContext(Dispatchers.IO) {
         ready.await()
@@ -188,10 +238,11 @@ class DownloadManager(
     suspend fun pauseAll() = withContext(Dispatchers.IO) {
         ready.await()
         val job = lock.withLock {
-            mutable.value = mutable.value.map { if (it.status == DownloadStatus.Queued || it.active) it.copy(status = DownloadStatus.Paused) else it }
-            persist(); activeJobs.values.toList()
+            mutable.value = mutable.value.map { if (it.status == DownloadStatus.Queued || it.active)
+                it.copy(status = DownloadStatus.Paused, bytesPerSecond = null, retrying = false) else it }
+            persist()
+            activeJobs.values.toList().onEach { it.cancel() }
         }
-        job.forEach { it.cancel() }
         job.joinAll()
         downloadActivity(false) {}
     }
@@ -211,13 +262,20 @@ class DownloadManager(
     }
     private fun persist() { files.write("queue.json", AppJson.encodeToString(mutable.value)); lastPersist = nowMillis() }
 
-    private suspend fun fetch(item: DownloadItem): String {
+    private suspend fun fetch(item: DownloadItem, job: Job): String {
         for (attempt in 0..2) {
+            val attemptId = Any()
+            lock.withLock {
+                currentCoroutineContext().ensureActive()
+                activeAttempts[item.id] = attemptId
+                transferRates.remove(item.id)
+            }
             try {
                 val source = resolver.resolve(item.episode.iframeUrl, forceRefresh = attempt > 0)
                 currentCoroutineContext().ensureActive()
-                return pipeline.download(source, item.id, item.quality) { done, total, bytes, muxing ->
-                    progressUpdates.trySend(Progress(item.id, done, total, bytes, muxing))
+                var length: Long? = null
+                return pipeline.download(source, item.id, item.quality, onFileSize = { length = it }) { done, total, bytes, muxing ->
+                    progressUpdates.trySend(Progress(item.id, job, attemptId, done, total, bytes, length, muxing))
                 }
             } catch (expired: SourceExpired) {
                 if (attempt == 2) throw IllegalStateException("Срок действия ссылки истёк. Повторите загрузку.")
@@ -227,6 +285,7 @@ class DownloadManager(
     }
 
     private suspend fun process(item: DownloadItem) {
+        val job = currentCoroutineContext().job
         try {
             downloadActivity(true) { scope.launch { pauseAll() } }
             val recovered = listOf("${item.id}.mp4", "media/${item.id}/index.m3u8").firstOrNull { files.size(it) > 0 }
@@ -241,30 +300,35 @@ class DownloadManager(
             var failures = 0
             while (output == null) {
                 try {
-                    output = fetch(item)
+                    output = fetch(item, job)
                 } catch (error: Exception) {
                     // Our own pause/cancel ends here; a timeout inside the resolver is just a failed attempt.
                     currentCoroutineContext().ensureActive()
                     if (error !is CancellationException && (error is IllegalArgumentException || error is IllegalStateException)) throw error
                     // Network drops (screen off, Wi-Fi switching) are retried; parts already saved are kept.
                     if (failures >= retryDelaysMs.size) throw error
+                    update(item.id) {
+                        activeAttempts.remove(item.id)
+                        if (it.active) it.copy(bytesPerSecond = null, retrying = true) else it
+                    }
                     delay(retryDelaysMs[failures++])
                 }
             }
             currentCoroutineContext().ensureActive()
-            update(item.id, true) { it.copy(status = DownloadStatus.Completed, file = output, downloadedBytes = files.size(output), error = null) }
+            update(item.id, true) { it.copy(status = DownloadStatus.Completed, file = output, downloadedBytes = files.size(output),
+                error = null, bytesPerSecond = null, totalTransferBytes = null, retrying = false) }
             onCompleted(item.id)
             AppLog.info("Downloads", "episode_completed")
         } catch (cancel: CancellationException) {
             withContext(NonCancellable + Dispatchers.IO) {
-                try { update(item.id, true) { if (it.active) it.copy(status = DownloadStatus.Paused) else it } }
+                try { update(item.id, true) { if (it.active) it.copy(status = DownloadStatus.Paused, bytesPerSecond = null, retrying = false) else it } }
                 catch (_: Exception) { mutableNotice.value = "Не удалось сохранить очередь. Проверьте свободное место." }
             }
             throw cancel
         } catch (error: Exception) {
             AppLog.failure("Downloads", "episode_failed", error)
             try {
-                update(item.id, true) { it.copy(status = DownloadStatus.Failed, error = when (error) {
+                update(item.id, true) { it.copy(status = DownloadStatus.Failed, bytesPerSecond = null, retrying = false, error = when (error) {
                     is IllegalArgumentException, is IllegalStateException -> error.message?.takeIf { message -> "http" !in message && message.length < 180 } ?: "Не удалось скачать серию. Повторите попытку."
                     else -> "Не удалось скачать серию. Проверьте соединение и свободное место."
                 }) }

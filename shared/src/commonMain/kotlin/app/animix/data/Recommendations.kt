@@ -1,11 +1,12 @@
 package app.animix.data
 
+import app.animix.core.CatalogSource
+import app.animix.data.cache.ResponseCache
 import app.animix.data.library.LibraryData
 import app.animix.data.library.ListStatus
 import app.animix.data.library.tasteGenres
 import app.animix.data.shikimori.CatalogOrder
 import app.animix.data.shikimori.CatalogQuery
-import app.animix.data.shikimori.ShikimoriRepository
 import app.animix.model.Anime
 import app.animix.model.AnimeKind
 import app.animix.model.AnimeStatus
@@ -13,6 +14,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.ListSerializer
+import kotlin.time.Duration.Companion.hours
 
 /** The filters of «Умный подбор»: genres that must all be present, kind, era, length and only finished titles. */
 @kotlinx.serialization.Serializable
@@ -31,13 +35,36 @@ data class PickFilters(
 data class Pick(val anime: Anime, val reason: String?)
 
 /** A title found for «Подобрано для вас», with the liked title it resembles, if any. */
+@Serializable
 data class PickCandidate(val anime: Anime, val similarTo: Anime? = null)
+
+internal class PersonalPickPlan(library: LibraryData, source: CatalogSource) {
+    val taste = library.tasteGenres().take(4).map { it.first }
+    val seeds: List<Anime>
+    val key: String
+
+    init {
+        val newest = library.entries.values.maxOfOrNull { it.updatedAt } ?: 0L
+        seeds = library.entries.values.filter { it.anime.malId != null && it.status != ListStatus.Dropped &&
+            it.anime.title.isNotBlank() && (it.favorite || (it.score ?: 0) >= 8 ||
+            it.status == ListStatus.Completed || it.episodesWatched >= 3) }
+            .sortedByDescending { entry ->
+                val recency = ((entry.updatedAt - newest + 60L * 86_400_000) / 86_400_000).coerceIn(0, 60)
+                (entry.score ?: 6) * 6 + (if (entry.favorite) 30 else 0) + entry.episodesWatched.coerceAtMost(24) + recency
+            }.take(8).map { it.anime }.sortedBy { it.malId }
+        key = "personal-picks-v1:${source.name}:${taste.take(3).joinToString("|")}:${seeds.joinToString(",") { it.key }}"
+    }
+}
 
 /**
  * «Подобрано для вас»: titles similar to the best-liked ones and the best of the viewer's strongest
  * genres, ranked by how well they fit the whole taste (see [rankPicks]), without anything already listed.
  */
-class Recommendations(private val shikimori: ShikimoriRepository, private val anime: AnimeRepository) {
+class Recommendations(
+    private val anime: AnimeRepository,
+    private val cache: ResponseCache,
+    private val source: () -> CatalogSource,
+) {
 
     suspend fun forLibrary(library: LibraryData, limit: Int = 24): List<Anime> = personal(library, limit).map { it.anime }
 
@@ -47,37 +74,77 @@ class Recommendations(private val shikimori: ShikimoriRepository, private val an
      * more — and each brings its similar titles. Genre pairs of the taste («Романтика + Школа») find
      * the specific rather than the overall top of one genre. Everything is ranked against the whole taste.
      */
-    suspend fun personal(library: LibraryData, limit: Int = 24): List<Pick> = coroutineScope {
-        val taste = library.tasteGenres().take(4).map { it.first }
-        if (taste.isEmpty()) return@coroutineScope emptyList()
-        val genres = safeGenres()
-        fun ids(names: List<String>) = names.mapNotNull { name -> genres.firstOrNull { it.title == name }?.id }
-        val newest = library.entries.values.maxOfOrNull { it.updatedAt } ?: 0L
-        val seeds = library.entries.values
-            .filter { it.status != ListStatus.Dropped && it.anime.title.isNotBlank() &&
-                (it.favorite || (it.score ?: 0) >= 8 || it.status == ListStatus.Completed || it.episodesWatched >= 3) }
-            .sortedByDescending { entry ->
-                val recency = ((entry.updatedAt - newest + 60L * 86_400_000) / 86_400_000).coerceIn(0, 60)
-                (entry.score ?: 6) * 6 + (if (entry.favorite) 30 else 0) + entry.episodesWatched.coerceAtMost(24) + recency
-            }.take(8).map { it.anime }
-        val pairs = taste.take(3).let { top -> listOfNotNull(top.getOrNull(0)?.let { a -> top.getOrNull(1)?.let { listOf(a, it) } },
-            top.getOrNull(0)?.let { a -> top.getOrNull(2)?.let { listOf(a, it) } }, top.getOrNull(1)?.let { a -> top.getOrNull(2)?.let { listOf(a, it) } }) }
-        val byPair = pairs.map { pair -> async { safe {
-            val genreIds = ids(pair)
-            if (genreIds.size < 2) emptyList()
-            else shikimori.catalog(CatalogQuery(genreIds = genreIds, order = CatalogOrder.Ranked, limit = 30)).map(::PickCandidate)
-        } } }
-        val byGenre = ids(taste.take(1)).map { id -> async { safe { shikimori.catalog(CatalogQuery(genreIds = listOf(id), order = CatalogOrder.Ranked, limit = 30)).map(::PickCandidate) } } }
-        val bySimilar = seeds.map { title -> async { safe { anime.similar(title).map { PickCandidate(it, title) } } } }
-        val ranked = varied(rankPickCandidates(library, (bySimilar + byPair + byGenre).awaitAll().flatten(), limit))
-        ranked.map { candidate ->
-            val matching = candidate.anime.genres.filter { it in taste }.take(2)
-            Pick(candidate.anime, candidate.similarTo?.let { "Похоже на «${it.title}»" }
-                ?: matching.takeIf { it.isNotEmpty() }?.joinToString(" + ")?.let { "Ваши жанры: $it" })
+    suspend fun personal(
+        library: LibraryData,
+        limit: Int = 24,
+        forceRefresh: Boolean = false,
+        selected: CatalogSource = source(),
+        onPreview: (List<Pick>) -> Unit = {},
+    ): List<Pick> {
+        val plan = PersonalPickPlan(library, selected)
+        if (plan.taste.isEmpty()) return emptyList()
+        fun picks(candidates: List<PickCandidate>) = varied(rankPickCandidates(library, candidates, limit)).map { candidate ->
+            val matching = candidate.anime.genres.filter { it in plan.taste }.take(2)
+            val reason = candidate.similarTo?.let { "Похоже на «${it.title}»" }
+                ?: matching.takeIf { it.isNotEmpty() }?.joinToString(" + ")?.let { "Ваши жанры: $it" }
+            Pick(candidate.anime, reason)
         }
+        val serializer = ListSerializer(PickCandidate.serializer())
+        val saved = cache.peek(plan.key, serializer)
+        if (!saved.isNullOrEmpty()) onPreview(picks(saved))
+        val candidates = cache.get(plan.key, 6.hours, serializer, forceRefresh) {
+            val fresh = personalCandidates(anime.forCatalog(selected), plan, forceRefresh) { first ->
+                if (saved.isNullOrEmpty()) picks(first).takeIf { it.isNotEmpty() }?.let(onPreview)
+            }
+            // An outage must not replace a usable offline shelf with an empty response.
+            check(fresh.isNotEmpty() || saved.isNullOrEmpty()) { "Каталог пока не обновил подборку" }
+            fresh
+        }
+        return picks(candidates)
     }
 
-    private suspend fun safeGenres() = try { shikimori.genres() } catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { emptyList() }
+    private suspend fun personalCandidates(
+        catalog: AnimeRepository,
+        plan: PersonalPickPlan,
+        forceRefresh: Boolean,
+        onPreview: (List<PickCandidate>) -> Unit,
+    ): List<PickCandidate> = coroutineScope {
+        val genreIds = async {
+            candidateRequest {
+                val genres = catalog.genres()
+                plan.taste.take(3).mapNotNull { name -> genres.firstOrNull { it.title == name }?.id }
+            }
+        }
+        suspend fun ranked(ids: List<String>) = candidateRequest {
+            catalog.catalog(CatalogQuery(genreIds = ids, order = CatalogOrder.Ranked, limit = 30), forceRefresh)
+                .map(::PickCandidate)
+        }
+        val primary = async {
+            genreIds.await().getOrNull()?.firstOrNull()?.let { main -> ranked(listOf(main)).onSuccess(onPreview) }
+        }
+        val byPair = async {
+            val ids = genreIds.await().getOrDefault(emptyList())
+            ids.flatMapIndexed { index, a -> ids.drop(index + 1).map { b -> async { ranked(listOf(a, b)) } } }.awaitAll()
+        }
+        val bySimilar = plan.seeds.map { title -> async {
+            candidateRequest { catalog.similar(title).map { PickCandidate(it, title) } }
+        } }
+        val responses = bySimilar.awaitAll() + byPair.await() + listOfNotNull(primary.await())
+        val candidates = responses.flatMap { it.getOrDefault(emptyList()) }
+        if (candidates.isEmpty()) {
+            val failure = genreIds.await().exceptionOrNull() ?: responses.firstNotNullOfOrNull { it.exceptionOrNull() }
+            if (failure != null) throw failure
+        }
+        candidates
+    }
+
+    private suspend fun <T> candidateRequest(load: suspend () -> T): Result<T> = try {
+        Result.success(load())
+    } catch (cancel: CancellationException) {
+        throw cancel
+    } catch (error: Exception) {
+        Result.failure(error)
+    }
 
     /**
      * «Подборки» → «Умный подбор»: the best titles for the chosen filters. Candidates come from the
@@ -86,7 +153,7 @@ class Recommendations(private val shikimori: ShikimoriRepository, private val an
      * the catalog score when there is no taste yet.
      */
     suspend fun withFilters(library: LibraryData, filters: PickFilters, limit: Int = 30): List<Anime> = coroutineScope {
-        val genres = shikimori.genres()
+        val genres = anime.genres()
         val chosen = filters.genres.ifEmpty { library.tasteGenres().take(3).map { it.first } }
         val genreIds = genres.filter { it.title in chosen }.map { it.id }
         val year = app.animix.data.library.dayToDate(app.animix.core.localDayIndex()).year
@@ -107,7 +174,7 @@ class Recommendations(private val shikimori: ShikimoriRepository, private val an
             else -> genreIds.map { listOf(it) }
         }
         val sources = groups.flatMap { group -> listOf(1, 2, 3).map { page ->
-            async { safe { shikimori.catalog(query(group, page)).map(::PickCandidate) } } } }
+            async { safe { anime.catalog(query(group, page)).map(::PickCandidate) } } } }
         val liked = if (filters.genres.isEmpty()) library.entries.values.filter { it.favorite || (it.score ?: 0) >= 8 }.take(3).map { it.anime } else emptyList()
         val similar = liked.map { title -> async { safe { anime.similar(title).map { PickCandidate(it, title) } } } }
         val candidates = (sources + similar).awaitAll().flatten().filter { candidate ->

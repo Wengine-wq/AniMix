@@ -16,7 +16,7 @@ expect object SystemNotifications {
 
 /** The link a notice opens: the episode on the watch screen, or the page of a YummyAnime-only title. */
 internal fun EpisodeNotice.link(): String =
-    if (anime.source == app.animix.model.AnimeSource.Shikimori) "animix://watch/${anime.id}/$episode" else "animix://yummy/${anime.id}"
+    if (anime.source == app.animix.model.AnimeSource.MyAnimeList) "animix://watch/${anime.id}/$episode" else "animix://yummy/${anime.id}"
 
 internal fun EpisodeNotice.text(): Pair<String, String> =
     anime.title to (if (dubbing != null) "Серия $episode вышла в озвучке $dubbing" else "Вышла серия $episode")

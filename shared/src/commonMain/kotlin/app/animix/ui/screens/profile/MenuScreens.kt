@@ -10,6 +10,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import app.animix.data.library.episodeDays
 import app.animix.data.library.xpSources
@@ -22,18 +24,13 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import app.animix.AppGraph
 import app.animix.data.AppRelease
-import app.animix.data.library.level
+import app.animix.data.library.ProfileLevel
 import app.animix.ui.components.*
 import app.animix.ui.icons.AniMixIcons
 import app.animix.ui.navigation.Navigator
 import app.animix.ui.navigation.Route
 import app.animix.ui.theme.AniMixTheme
 
-/**
- * Profile → «Меню»: places of your AniMix as cards — the level first and wide, then achievements, friends,
- * history, notifications and the digest with their live numbers — and the app itself below.
- * Each place still has exactly one entry; settings never repeat these.
- */
 @Composable
 fun MenuScreen(graph: AppGraph, navigator: Navigator, padding: PaddingValues) {
     val library by graph.library.state.collectAsState()
@@ -41,93 +38,58 @@ fun MenuScreen(graph: AppGraph, navigator: Navigator, padding: PaddingValues) {
     val link by graph.link.state.collectAsState()
     var paused by remember { mutableStateOf(false) }
     if (paused) ServerPauseDialog({ paused = false }, onDevices = { navigator.push(Route.SettingsSection("Devices")) }, feature = "Друзья")
-    val settings by graph.settings.state.collectAsState()
     val notices by graph.notifier.notices.collectAsState()
     val level by graph.level.collectAsState()
-    val last = remember(library) { library.entries.values.filter { it.episodePositions.isNotEmpty() || it.episodesWatched > 0 }.maxByOrNull { it.updatedAt } }
+    val unread = notices.count { !it.read }
     ScreenColumn(padding) {
         PageHeader("Меню", { navigator.back() }, Modifier.padding(top = 12.dp))
-        Spacer(Modifier.height(24.dp))
-        Txt("Ваш AniMix", AniMixTheme.type.heading)
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(20.dp))
         val streak = remember(library) { app.animix.core.localDayIndex().let { today -> app.animix.data.library.streaks(library.episodeDays().filterTo(HashSet()) { it <= today }, today).first } }
         LevelCard(library.profile, level, streak) { navigator.push(Route.Level) }
-        Spacer(Modifier.height(12.dp))
-        val unread = notices.count { !it.read }
-        MenuGrid(listOfNotNull(
-            MenuTile(AniMixIcons.Trophy, "Достижения", "из ${achievements.size}", "${achievements.count { it.unlocked }}") { navigator.push(Route.Achievements) },
-            // Friends need the server: the place stays where people look for it and says why it is quiet.
-            MenuTile(AniMixIcons.User, "Друзья", "На паузе", muted = true) { paused = true },
-            MenuTile(AniMixIcons.History, "История", last?.anime?.title ?: "Пока пусто") { navigator.push(Route.History) },
-            MenuTile(AniMixIcons.Bell, "Уведомления", if (unread > 0) "Новых" else "Новых нет",
-                if (unread > 0) "$unread" else null, accent = unread > 0) { navigator.push(Route.Notifications) },
-            MenuTile(AniMixIcons.Link, "Устройства", if (link.peers.isEmpty()) "Связать телефон и ПК" else "Horizon Link",
-                link.peers.size.takeIf { it > 0 }?.toString()) { navigator.push(Route.SettingsSection("Devices")) },
-        ))
-        Spacer(Modifier.height(28.dp))
-        Txt("Приложение", AniMixTheme.type.heading)
-        Spacer(Modifier.height(12.dp))
-        MenuGrid(listOf(
-            MenuTile(AniMixIcons.Settings, "Настройки", "Тема, плеер, уведомления") { navigator.push(Route.Settings) },
-            MenuTile(AniMixIcons.Info, "О приложении", "Версия ${AppRelease.version}") { navigator.push(Route.SettingsSection("About")) },
-        ))
-    }
-}
-
-private class MenuTile(val icon: ImageVector, val title: String, val detail: String, val value: String? = null,
-    val accent: Boolean = false, val muted: Boolean = false, val onClick: () -> Unit)
-
-/** Two cards in a row on a phone, three on a wide screen; every card of a row has the same height. */
-@Composable
-private fun MenuGrid(tiles: List<MenuTile>) {
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val columns = if (maxWidth >= 560.dp) 3 else 2
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            tiles.chunked(columns).forEach { row ->
-                Row(Modifier.fillMaxWidth().height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    row.forEach { tile -> MenuCard(tile, Modifier.weight(1f).fillMaxHeight()) }
-                    repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
-                }
+        Spacer(Modifier.height(24.dp))
+        val personal: @Composable (Modifier) -> Unit = { modifier ->
+            RowGroup("Ваш AniMix", modifier, outlined = false) {
+                NavRow("Достижения", AniMixIcons.Trophy, { navigator.push(Route.Achievements) },
+                    "${achievements.count { it.unlocked }} из ${achievements.size}")
+                RowDivider()
+                NavRow("История", AniMixIcons.History, { navigator.push(Route.History) })
+                RowDivider()
+                NavRow("Уведомления", AniMixIcons.Bell, { navigator.push(Route.Notifications) },
+                    if (unread > 0) "Новых · $unread" else null)
+                RowDivider()
+                NavRow("Друзья", AniMixIcons.User, { paused = true }, "На паузе")
+            }
+        }
+        val app: @Composable (Modifier) -> Unit = { modifier ->
+            RowGroup("Приложение", modifier, outlined = false) {
+                NavRow("Настройки", AniMixIcons.Settings, { navigator.push(Route.Settings) })
+                RowDivider()
+                NavRow("Устройства", AniMixIcons.Link, { navigator.push(Route.SettingsSection("Devices")) },
+                    link.peers.size.takeIf { it > 0 }?.toString() ?: "Horizon Link")
+                RowDivider()
+                NavRow("О приложении", AniMixIcons.Info, { navigator.push(Route.SettingsSection("About")) }, AppRelease.version)
+            }
+        }
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            if (maxWidth >= 600.dp) Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                personal(Modifier.weight(1f))
+                app(Modifier.weight(1f))
+            } else Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
+                personal(Modifier)
+                app(Modifier)
             }
         }
     }
 }
 
-/** One place: its icon in a soft circle, a live number when there is one, the name and one quiet line. */
 @Composable
-private fun MenuCard(tile: MenuTile, modifier: Modifier) {
+private fun LevelCard(profile: app.animix.data.library.LocalProfile, level: ProfileLevel, streak: Int, onClick: () -> Unit) {
     val colors = AniMixTheme.colors
     val interaction = remember { MutableInteractionSource() }
     val shape = AniMixTheme.shapes.large
-    Column(
-        modifier.heightIn(min = 124.dp).pressScale(interaction).softShadow(shape).clip(shape).background(colors.surface.copy(alpha = 0.72f))
-            .rim(shape, accent = false).clickable(interaction, indication = androidx.compose.foundation.LocalIndication.current, role = Role.Button, onClick = tile.onClick)
-            .focusOutline(interaction, shape).padding(16.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(40.dp).clip(CircleShape).background(if (tile.muted) colors.chip else colors.accentSoft), contentAlignment = Alignment.Center) {
-                Icon(tile.icon, null, Modifier.size(20.dp), tint = if (tile.muted) colors.textMuted else colors.accent)
-            }
-            Spacer(Modifier.weight(1f))
-            if (tile.value != null) Txt(tile.value, AniMixTheme.type.title, maxLines = 1)
-        }
-        Spacer(Modifier.weight(1f).heightIn(min = 14.dp))
-        Txt(tile.title, AniMixTheme.type.bodyStrong, maxLines = 1, color = if (tile.muted) colors.textSecondary else colors.textPrimary)
-        Spacer(Modifier.height(2.dp))
-        Txt(tile.detail, AniMixTheme.type.caption, color = if (tile.accent) colors.accentText else colors.textSecondary, maxLines = 2)
-    }
-}
-
-/** The level as the first, wide card: the avatar with its ring, the number, the way to the next level and the next reward. */
-@Composable
-private fun LevelCard(profile: app.animix.data.library.LocalProfile, level: app.animix.data.library.ProfileLevel, streak: Int, onClick: () -> Unit) {
-    val colors = AniMixTheme.colors
-    val interaction = remember { MutableInteractionSource() }
-    val shape = AniMixTheme.shapes.large
-    // The ring around the avatar already shows the way to the next level; the card names what comes with it.
     val next = LevelRewards.firstOrNull { it.level > level.level }
     Box(Modifier.fillMaxWidth().pressScale(interaction).softShadow(shape).clip(shape).background(colors.surface.copy(alpha = 0.72f))
-        .rim(shape, accent = true).clickable(interaction, indication = androidx.compose.foundation.LocalIndication.current, role = Role.Button, onClick = onClick)
+        .clickable(interaction, indication = androidx.compose.foundation.LocalIndication.current, role = Role.Button, onClick = onClick)
         .focusOutline(interaction, shape)) {
         Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
             ProfileAvatar(profile, 72.dp, level = level)
@@ -135,8 +97,12 @@ private fun LevelCard(profile: app.animix.data.library.LocalProfile, level: app.
             Column(Modifier.weight(1f)) {
                 Txt("Уровень ${level.level}", AniMixTheme.type.heading)
                 Spacer(Modifier.height(4.dp))
-                Txt(if (next != null) "Следующая награда — ${next.title.replaceFirstChar { it.lowercase() }}" else "Все награды за уровни открыты", AniMixTheme.type.caption, maxLines = 2)
-                if (next != null) Txt("на ${next.level}-м уровне", AniMixTheme.type.micro, color = colors.accentText)
+                if (next != null) {
+                    Txt(next.title, AniMixTheme.type.caption)
+                    Txt("Награда на ${next.level}-м уровне", AniMixTheme.type.micro, color = colors.accentText)
+                    Spacer(Modifier.height(8.dp))
+                    LevelTrack(rewardProgress(level, next), Modifier.fillMaxWidth())
+                } else Txt("Все награды за уровни открыты", AniMixTheme.type.caption)
                 // A run of days feeds the level: worth seeing before one even opens the page.
                 if (streak >= 2) Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(AniMixIcons.Flame, null, Modifier.size(14.dp), tint = colors.accent)
@@ -192,6 +158,29 @@ fun LevelScreen(graph: AppGraph, navigator: Navigator, padding: PaddingValues) {
             }
         }
         Spacer(Modifier.height(12.dp))
+        GlassPlate {
+            Txt("Награды за уровни", AniMixTheme.type.heading)
+            Spacer(Modifier.height(12.dp))
+            val next = LevelRewards.firstOrNull { it.level > level.level }
+            val unlocked = LevelRewards.count { it.level <= level.level }
+            Txt("Открыто $unlocked из ${LevelRewards.size}", AniMixTheme.type.caption)
+            if (next != null) {
+                val progress = rewardProgress(level, next)
+                Spacer(Modifier.height(8.dp))
+                Txt("Следующая · ${next.title}", AniMixTheme.type.bodyStrong)
+                Spacer(Modifier.height(6.dp))
+                LevelTrack(progress, Modifier.fillMaxWidth())
+                Spacer(Modifier.height(6.dp))
+                Txt("${(progress * 100).toInt()}% пути до награды · уровень ${next.level}", AniMixTheme.type.caption)
+            }
+            Spacer(Modifier.height(20.dp))
+            LevelRewards.forEachIndexed { index, reward ->
+                LevelReward(reward, unlocked = reward.level <= level.level, next = reward == next,
+                    first = index == 0, last = index == LevelRewards.lastIndex,
+                    nextUnlocked = LevelRewards.getOrNull(index + 1)?.let { it.level <= level.level } == true)
+            }
+        }
+        Spacer(Modifier.height(12.dp))
         GlassPlate { StreakWeek(days, today, streak.first, streak.second) }
         Spacer(Modifier.height(12.dp))
         GlassPlate {
@@ -226,14 +215,6 @@ fun LevelScreen(graph: AppGraph, navigator: Navigator, padding: PaddingValues) {
             Txt("Перемотка, повторный просмотр и импорт истории уровень не повышают.", AniMixTheme.type.micro,
                 modifier = Modifier.padding(top = 16.dp))
         }
-        Spacer(Modifier.height(12.dp))
-        GlassPlate {
-            Txt("Награды за уровни", AniMixTheme.type.heading)
-            Spacer(Modifier.height(16.dp))
-            LevelRewards.forEachIndexed { index, reward ->
-                LevelReward(reward, level.level, first = index == 0, last = index == LevelRewards.lastIndex)
-            }
-        }
         Spacer(Modifier.height(16.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             SecondaryButton("Темы", { navigator.push(Route.SettingsSection("Appearance")) }, Modifier.weight(1f), icon = AniMixIcons.Sun)
@@ -260,14 +241,14 @@ private fun LevelDot(level: Int, reached: Boolean) {
 private fun LevelTrack(fraction: Float, modifier: Modifier = Modifier) {
     val colors = AniMixTheme.colors
     val value by app.animix.ui.theme.animateMotionFloatAsState(fraction.coerceIn(0f, 1f), androidx.compose.animation.core.tween(app.animix.ui.theme.AniMixMotion.Page * 2))
-    androidx.compose.foundation.Canvas(modifier.height(10.dp)) {
+    androidx.compose.foundation.Canvas(modifier.height(6.dp).semantics {
+        progressBarRangeInfo = ProgressBarRangeInfo(fraction, 0f..1f)
+    }) {
         val radius = androidx.compose.ui.geometry.CornerRadius(size.height / 2)
-        drawRoundRect(colors.outline, cornerRadius = radius)
-        // Never shorter than a dot, so a fresh level still shows where the way begins.
-        val walked = (size.width * value).coerceAtLeast(size.height)
-        drawRoundRect(androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(colors.gradientStart, colors.gradientEnd), endX = walked),
+        drawRoundRect(colors.surfaceRaised, cornerRadius = radius)
+        val walked = size.width * value
+        if (walked > 0f) drawRoundRect(colors.accentStrong,
             size = androidx.compose.ui.geometry.Size(walked, size.height), cornerRadius = radius)
-        drawCircle(colors.onAccent.copy(alpha = 0.55f), size.height * 0.2f, androidx.compose.ui.geometry.Offset(walked - size.height / 2, size.height / 2))
     }
 }
 
@@ -341,10 +322,10 @@ internal fun SharesBar(parts: List<Pair<Float, androidx.compose.ui.graphics.Colo
 internal class LevelRewardInfo(val level: Int, val title: String, val description: String, val preview: @Composable () -> Unit)
 
 internal val LevelRewards = listOf(
-    LevelRewardInfo(app.animix.core.ThemeMode.Ice.unlockLevel, "Тема Horizon Noon", "Светлая тема с бирюзовым акцентом и её значок") {
+    LevelRewardInfo(app.animix.core.ThemeMode.Ice.unlockLevel, "Тема Horizon Noon", "Пастельная светлая тема и значок в её палитре") {
         ThemePreview(app.animix.ui.theme.HorizonIce)
     },
-    LevelRewardInfo(app.animix.core.ThemeMode.Coal.unlockLevel, "Тема Horizon Midnight", "Тёмная тема с бирюзовым акцентом и её значок") {
+    LevelRewardInfo(app.animix.core.ThemeMode.Coal.unlockLevel, "Тема Horizon Midnight", "Тёмная тема с холодными акцентами и её значок") {
         ThemePreview(app.animix.ui.theme.HorizonCoal)
     },
     LevelRewardInfo(DesignLevel, "Оформление профиля", "Волны, сакура, звёзды или неон в шапке профиля, с движением") {
@@ -357,6 +338,11 @@ internal val LevelRewards = listOf(
         }
     },
 ).sortedBy { it.level }
+
+private fun rewardProgress(level: ProfileLevel, next: LevelRewardInfo): Float {
+    val previous = LevelRewards.lastOrNull { it.level < next.level }?.level ?: 1
+    return level.rewardFraction(previous, next.level)
+}
 
 @Composable
 private fun ThemePreview(palette: app.animix.ui.theme.AniMixColors) {
@@ -371,34 +357,43 @@ private fun ThemePreview(palette: app.animix.ui.theme.AniMixColors) {
  * or a lock; then a small preview, what the reward is and how far it is.
  */
 @Composable
-private fun LevelReward(reward: LevelRewardInfo, current: Int, first: Boolean, last: Boolean) {
+private fun LevelReward(reward: LevelRewardInfo, unlocked: Boolean, next: Boolean, first: Boolean, last: Boolean, nextUnlocked: Boolean) {
     val colors = AniMixTheme.colors
-    val open = current >= reward.level
     Row(Modifier.height(IntrinsicSize.Min)) {
         Box(Modifier.width(28.dp).fillMaxHeight().drawBehind {
             val x = size.width / 2
             val node = 22.dp.toPx()
             val line = 2.dp.toPx()
-            if (!first) drawLine(if (open) colors.accent else colors.outline, androidx.compose.ui.geometry.Offset(x, 0f), androidx.compose.ui.geometry.Offset(x, node), line)
-            if (!last) drawLine(colors.outline, androidx.compose.ui.geometry.Offset(x, node), androidx.compose.ui.geometry.Offset(x, size.height), line)
+            if (!first) drawLine(if (unlocked) colors.accentStrong else colors.outline, androidx.compose.ui.geometry.Offset(x, 0f), androidx.compose.ui.geometry.Offset(x, node), line)
+            if (!last) drawLine(if (nextUnlocked) colors.accentStrong else colors.outline, androidx.compose.ui.geometry.Offset(x, node), androidx.compose.ui.geometry.Offset(x, size.height), line)
         }, contentAlignment = Alignment.TopCenter) {
             Box(Modifier.padding(top = 11.dp).size(22.dp).clip(CircleShape)
-                .then(if (open) Modifier.background(colors.accentGradient) else Modifier.background(colors.surfaceRaised).rim(CircleShape, accent = false)),
+                .background(if (unlocked) colors.accentStrong else if (next) colors.accentSoft else colors.surfaceRaised),
                 contentAlignment = Alignment.Center) {
-                Icon(if (open) AniMixIcons.Check else AniMixIcons.Lock, null, Modifier.size(12.dp), tint = if (open) colors.onAccent else colors.textMuted)
+                Icon(when {
+                    unlocked -> AniMixIcons.Check
+                    next -> AniMixIcons.Star
+                    else -> AniMixIcons.Lock
+                }, null, Modifier.size(12.dp),
+                    tint = if (unlocked) colors.onSolidAccent else if (next) colors.accentText else colors.textMuted)
             }
         }
         Spacer(Modifier.width(12.dp))
         Row(Modifier.weight(1f).padding(bottom = if (last) 0.dp else 18.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Txt("Уровень ${reward.level}", AniMixTheme.type.micro, color = if (open) colors.accentText else colors.textSecondary)
+                val status = when {
+                    unlocked -> "Открыто"
+                    next -> "Следующая"
+                    else -> "Закрыто"
+                }
+                Txt("Уровень ${reward.level} · $status", AniMixTheme.type.micro,
+                    color = if (unlocked || next) colors.accentText else colors.textSecondary)
                 Txt(reward.title, AniMixTheme.type.bodyStrong)
                 Txt(reward.description, AniMixTheme.type.caption)
-                if (!open) Txt("Осталось ${reward.level - current} ${levelsWord(reward.level - current)}", AniMixTheme.type.micro, modifier = Modifier.padding(top = 2.dp))
             }
             Spacer(Modifier.width(12.dp))
             Box(Modifier.size(width = 64.dp, height = 44.dp).clip(AniMixTheme.shapes.small).background(colors.chip)
-                .then(if (open) Modifier else Modifier.alpha(0.55f))) { reward.preview() }
+                .then(if (unlocked || next) Modifier else Modifier.alpha(0.62f))) { reward.preview() }
         }
     }
 }

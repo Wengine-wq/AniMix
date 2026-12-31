@@ -82,7 +82,8 @@ class AppGraph {
     val settings = AppSettings(DiskStore(Platform.dataDir), scope)
 
     /** The local profile and lists, stored on this device. */
-    val library = Library(DiskStore(Platform.dataDir), scope)
+    val library = Library(DiskStore(Platform.dataDir), scope,
+        qtBeta = if (Platform.name == "Android") app.animix.data.library.QtBetaLibrary(Platform.dataDir) else null)
 
     /** The last frame seen of each title, for the «Продолжить просмотр» cards. */
     val lastFrames = app.animix.data.library.LastFrames("${Platform.dataDir}/frames", scope)
@@ -99,12 +100,13 @@ class AppGraph {
 
     private val apiCache = ResponseCache(DiskStore("${Platform.cacheDir}/api"))
 
-    val shikimori = ShikimoriRepository(ShikimoriApi(http), apiCache)
+    private val shikimori by lazy { ShikimoriRepository(ShikimoriApi(http), apiCache) }
+
+    val mal = app.animix.data.mal.MalCatalog(http, apiCache)
 
     val yummy = YummyRepository(YummyApi(http), apiCache)
 
-    /** The combined catalog screens use: Shikimori plus YummyAnime-only titles. */
-    val anime = AnimeRepository(shikimori, yummy)
+    val anime = AnimeRepository(mal, yummy, shikimori) { settings.state.value.catalogSource }
 
     /** AniPulse: the week's digest, counted on the device from the lists and the catalog. */
     val pulse by lazy { app.animix.data.pulse.PulseDigest(shikimori, recommendations, library, news = { animeNews.week() }) }
@@ -113,18 +115,19 @@ class AppGraph {
 
     /** «Уведомления»: new episodes of ongoing titles in «Смотрю», and in their chosen dubbing. */
     val notifier = app.animix.data.notify.EpisodeNotifier(DiskStore(Platform.dataDir), library, settings,
-        cards = { ids -> shikimori.byIds(ids) }, source = { title -> yummy.watchSource(title, forceRefresh = true) },
+        cards = anime::airingCards, source = { title -> yummy.watchSource(title, forceRefresh = true) },
         post = app.animix.data.notify.SystemNotifications::show,
         shouldPost = { !app.animix.data.notify.AppVisibility.visible })
 
     /** «Подобрано для вас» from the local library. */
-    val recommendations = app.animix.data.Recommendations(shikimori, anime)
+    val recommendations = app.animix.data.Recommendations(anime, apiCache) { settings.state.value.catalogSource }
 
     /** Short-lived direct streams; independent of the catalog's stale/offline cache. */
     val kodik = KodikResolver(http)
     /** «Умное соединение» and «Экономия трафика». */
     val connection = app.animix.data.ConnectionPolicy(settings)
-    val downloads: DownloadManager = DownloadManager(scope, kodik, http, OfflineFiles("${Platform.dataDir}/downloads"), parallelism = { connection.downloadParallelism() }, concurrentDownloads = { connection.concurrentDownloads() }, onCompleted = { id ->
+    val downloadSlots = connection.downloadSlots(scope)
+    val downloads: DownloadManager = DownloadManager(scope, kodik, http, OfflineFiles("${Platform.dataDir}/downloads"), parallelism = { connection.downloadParallelism() }, concurrentDownloads = downloadSlots, onCompleted = { id ->
         downloads.state.value.firstOrNull { it.id == id }?.let { achievements.downloadCompleted(it.anime.key, it.episode.number) }
     })
 
@@ -143,11 +146,11 @@ class AppGraph {
     /** The online AniMix profile on the account server. */
     val account = app.animix.data.account.AniMixAccount(http, DiskStore(Platform.dataDir), scope)
     val accountSync = app.animix.data.account.AccountSync(account, library, achievements, settings, DiskStore(Platform.dataDir), scope,
-        titles = { ids -> ids.chunked(50).flatMap { shikimori.byIds(it) } })
+        titles = { ids -> mal.byIds(ids) })
     val social = app.animix.data.account.AccountSocial(account, DiskStore(Platform.dataDir), scope)
     /** Horizon Link: linked devices on the same network keep one collection and hand episodes over, no server. */
     val link = app.animix.data.link.HorizonLink(library, achievements, settings, DiskStore(Platform.dataDir), scope)
-    val legacy = app.animix.data.legacy.LegacyMigration(scope, library, achievements, account, titles = { ids -> shikimori.byIds(ids) })
+    val legacy = app.animix.data.legacy.LegacyMigration(scope, library, achievements, account, titles = { ids -> mal.byIds(ids) })
     val imports = app.animix.data.importer.ImportJobs(scope, library, shikimoriAccount, anixart, anixartMatcher)
 
     suspend fun clearCache() {

@@ -47,8 +47,11 @@ plugins {
 }
 
 kotlin {
-    jvmToolchain(21)
+    jvmToolchain(25)
 }
+
+// PrismalAGSL's desktop distribution contains Java 25 bytecode.
+val desktopJava = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(25) }
 
 val prepareWindowsVlc = tasks.register<PrepareWindowsVlc>("prepareWindowsVlc") {
     onlyIf { System.getProperty("os.name").startsWith("Windows") }
@@ -56,7 +59,8 @@ val prepareWindowsVlc = tasks.register<PrepareWindowsVlc>("prepareWindowsVlc") {
 }
 tasks.matching { it.name in setOf("run", "prepareAppResources", "createDistributable") }.configureEach { dependsOn(prepareWindowsVlc) }
 tasks.withType<JavaExec>().configureEach {
-    if (name !in setOf("glassPreview", "reviewPreview")) dependsOn(prepareWindowsVlc)
+    javaLauncher.set(desktopJava)
+    if (name !in setOf("glassPreview", "reviewPreview", "newSencePreview")) dependsOn(prepareWindowsVlc)
     systemProperty("animix.vlc.dir", layout.buildDirectory.dir("native-resources/windows/vlc").get().asFile.absolutePath)
 }
 
@@ -68,15 +72,17 @@ dependencies {
     testImplementation(libs.haze.blur)
     testImplementation(libs.compose.foundation)
     testImplementation(libs.compose.material3)
+    testImplementation(libs.compose.components.resources)
+    testImplementation(libs.prismal.desktop)
 }
 
 tasks.register<JavaExec>("glassPreview") {
     group = "verification"
-    description = "Renders the offline Haze and Cloudy glass comparison."
+    description = "Compares desktop refraction with a frosted surface."
     dependsOn(tasks.named("testClasses"))
     classpath = sourceSets["test"].runtimeClasspath
     mainClass.set("app.animix.desktop.GlassPreviewKt")
-    args(rootProject.layout.projectDirectory.file("design/previews/liquid-glass-comparison.png").asFile.absolutePath)
+    args(rootProject.layout.projectDirectory.file("design/previews/new-sence-renderers.png").asFile.absolutePath)
 }
 
 tasks.register<JavaExec>("reviewPreview") {
@@ -88,15 +94,26 @@ tasks.register<JavaExec>("reviewPreview") {
     args(rootProject.layout.projectDirectory.file("design/previews/horizon-renewal.png").asFile.absolutePath)
 }
 
+tasks.register<JavaExec>("newSencePreview") {
+    group = "verification"
+    description = "Renders the Compose showcase and PrismalAGSL navigation offline."
+    dependsOn(tasks.named("testClasses"))
+    classpath = sourceSets["test"].runtimeClasspath
+    mainClass.set("app.animix.desktop.NewSencePreviewKt")
+    args(rootProject.layout.projectDirectory.dir("design/previews").asFile.absolutePath,
+        rootProject.layout.buildDirectory.dir("navigation-preview/frames").get().asFile.absolutePath)
+}
+
 compose.desktop {
     application {
+        javaHome = desktopJava.get().metadata.installationPath.asFile.absolutePath
         mainClass = "app.animix.desktop.MainKt"
         nativeDistributions {
             appResourcesRootDir.set(layout.buildDirectory.dir("native-resources"))
             modules("java.net.http", "jdk.unsupported")
             targetFormats(TargetFormat.Msi, TargetFormat.Exe)
             packageName = "AniMix"
-            packageVersion = "1.6.0"
+            packageVersion = "2.0.0"
             description = "AniMix New Horizons"
             vendor = "AniMix"
             windows {

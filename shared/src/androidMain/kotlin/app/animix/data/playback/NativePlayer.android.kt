@@ -210,29 +210,36 @@ internal class AndroidNativePlayer : NativePlayer {
     }
 }
 
-/** PixelCopy of the SurfaceView into a 48×27 bitmap, blurred on the CPU, about twice a second. */
-@Composable actual fun rememberFrameBackdrop(player: NativePlayer, enabled: Boolean): ImageBitmap? {
+/** Small SurfaceView copies for ambient glow or for optically sampling the controls. */
+@Composable actual fun rememberFrameBackdrop(player: NativePlayer, enabled: Boolean, optical: Boolean): ImageBitmap? {
+    if (!enabled || optical && android.os.Build.VERSION.SDK_INT < 33) return null
     val backend = player as AndroidNativePlayer
     val surface by backend.surface.collectAsState()
     var backdrop by remember(player) { mutableStateOf<ImageBitmap?>(null) }
-    LaunchedEffect(enabled, surface) {
+    LaunchedEffect(player, surface, optical) {
         val view = surface
         if (!enabled || view == null) { backdrop = null; return@LaunchedEffect }
         val handler = Handler(Looper.getMainLooper())
-        var copiedPaused = false
+        var copiedPosition: Long? = null
         while (isActive) {
-            // A paused picture does not change: one copy is enough, so the glow and the glass stay still.
-            val playing = backend.state.value.playing
-            if (playing) copiedPaused = false
-            if ((playing || !copiedPaused) && view.holder.surface?.isValid == true && view.width > 0) {
-                val bitmap = Bitmap.createBitmap(48, 27, Bitmap.Config.ARGB_8888)
+            val frame = backend.state.value
+            if (!frame.seeking && (frame.playing || frame.positionMs != copiedPosition) &&
+                view.holder.surface?.isValid == true && view.width > 0) {
+                val bitmap = if (optical) {
+                    val width = 224
+                    val height = if (frame.videoWidth > 0) (width * frame.videoHeight / frame.videoWidth).coerceIn(56, 224) else 126
+                    Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+                } else Bitmap.createBitmap(48, 27, Bitmap.Config.ARGB_8888)
                 val copied = suspendCancellableCoroutine { done ->
                     runCatching { PixelCopy.request(view, bitmap, { result -> if (done.isActive) done.resume(result == PixelCopy.SUCCESS) }, handler) }
                         .onFailure { if (done.isActive) done.resume(false) }
                 }
-                if (copied) { backdrop = softened(bitmap).asImageBitmap(); if (!playing) copiedPaused = true }
+                if (copied) {
+                    backdrop = (if (optical) bitmap else softened(bitmap)).asImageBitmap()
+                    copiedPosition = frame.positionMs
+                }
             }
-            delay(600)
+            delay(if (optical && frame.playing) 78 else if (optical) 150 else 600)
         }
     }
     return backdrop
@@ -278,6 +285,8 @@ private fun softened(bitmap: Bitmap): Bitmap {
             if (window != null) {
                 WindowCompat.setDecorFitsSystemWindows(window, false)
                 WindowInsetsControllerCompat(window, window.decorView).apply {
+                    isAppearanceLightStatusBars = false
+                    isAppearanceLightNavigationBars = false
                     systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
                     hide(WindowInsetsCompat.Type.systemBars())
                 }

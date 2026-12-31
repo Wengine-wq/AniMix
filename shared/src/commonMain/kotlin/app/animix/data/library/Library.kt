@@ -6,6 +6,7 @@ import app.animix.core.nowMillis
 import app.animix.core.AppLog
 import app.animix.core.takeCharacters
 import app.animix.model.Anime
+import app.animix.model.withRussianTitle
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -98,7 +99,11 @@ data class LibraryData(
  */
 data class StatusChange(val animeKey: String, val from: ListStatus?, val to: ListStatus?)
 
-class Library(private val store: DiskStore, private val scope: CoroutineScope) {
+class Library(
+    private val store: DiskStore,
+    private val scope: CoroutineScope,
+    private val qtBeta: QtBetaLibrary? = null,
+) {
 
     private val _state = MutableStateFlow(LibraryData())
     val state: StateFlow<LibraryData> = _state.asStateFlow()
@@ -143,10 +148,21 @@ class Library(private val store: DiskStore, private val scope: CoroutineScope) {
         persistedText = if (restored != null) backup else text
         persistedBody = null
         val confirmedAt = app.animix.core.TrustedClock.now()
-        _state.value = data?.copy(profile = data.profile.copy(name = data.profile.name.takeCharacters(ProfileNameLimit)),
-            entries = data.entries.mapValues { (_, entry) -> entry.confirmQualifiedViewing(confirmedAt) })
-            ?: LibraryData(profile = LocalProfile(createdAt = nowMillis()))
+        val original = data ?: LibraryData(profile = LocalProfile(createdAt = nowMillis()))
+        val qtChanges = if (qtBeta != null && store.readChecked(QT_RECEIPT) == null) qtBeta.read() else null
+        val current = if (qtChanges != null) qtBeta!!.merge(original, qtChanges) else original
+        _state.value = current.copy(profile = current.profile.copy(name = current.profile.name.takeCharacters(ProfileNameLimit)),
+            entries = current.entries.mapValues { (_, entry) -> entry.confirmQualifiedViewing(confirmedAt) })
         this.loaded = true
+        if (qtChanges != null) {
+            try {
+                writeLock.withLock { persist() }
+                store.writeChecked(QT_RECEIPT, "1")
+            } catch (error: Exception) {
+                this.loaded = false
+                throw error
+            }
+        }
         if (restored != null) AppLog.info("Library", "backup_restored")
         if (text == null || restored != null || data != _state.value) save()
         else persistedBody = AppJson.encodeToString(LibraryData.serializer(), _state.value.copy(savedAt = 0))
@@ -365,7 +381,8 @@ class Library(private val store: DiskStore, private val scope: CoroutineScope) {
         val snapshot = _state.updateAndGet { data ->
             val current = data.entries[anime.key] ?: LibraryEntry(anime)
             // Keep the freshest copy of the anime so lists show current titles and posters.
-            val updated = transform(current).copy(anime = anime.takeIf { it.title.isNotEmpty() } ?: current.anime, updatedAt = nowMillis())
+            val metadata = anime.takeIf { it.title.isNotEmpty() } ?: current.anime
+            val updated = transform(current).copy(anime = metadata.withRussianTitle(metadata.title, current.anime.title), updatedAt = nowMillis())
             data.copy(entries = if (updated.isEmpty) data.entries - anime.key else data.entries + (anime.key to updated))
         }
         save(snapshot)
@@ -375,10 +392,11 @@ class Library(private val store: DiskStore, private val scope: CoroutineScope) {
     fun refreshMetadata(anime: Anime) {
         if (anime.title.isBlank()) return
         val entry = _state.value.entries[anime.key] ?: return
-        if (entry.anime == anime) return
+        if (entry.anime == anime.withRussianTitle(anime.title, entry.anime.title)) return
         _state.update { data ->
             val current = data.entries[anime.key] ?: return@update data
-            data.copy(entries = data.entries + (anime.key to current.copy(anime = anime)))
+            val metadata = anime.withRussianTitle(anime.title, current.anime.title)
+            data.copy(entries = data.entries + (anime.key to current.copy(anime = metadata)))
         }
         save()
     }
@@ -423,6 +441,7 @@ class Library(private val store: DiskStore, private val scope: CoroutineScope) {
     private companion object {
         const val FILE = "library.json"
         const val BACKUP = "library.backup.json"
+        const val QT_RECEIPT = "qt-beta-library-imported"
     }
 }
 
